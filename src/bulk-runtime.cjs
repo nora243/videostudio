@@ -39,14 +39,14 @@ class BulkRuntime{
    prepare:async(...args)=>{this.checkStop();return flow.prepare(...args);},
    download1080:async(page,job,file,save,progress,timeout,options)=>{
     this.checkStop();
-    // Reconcile an interrupted transfer from its validated staging file. An
-    // uncertain paid upscale request must never be clicked again automatically.
+    // Adopt a completed staging file first. If Flow timed out before emitting
+    // a download, retry only the download menu of this exact existing asset.
     if(job.upscale?.requestedAt&&!['completed','failed'].includes(job.upscale.status)){
      const temporary=file+'.part.mp4';
      if(fs.existsSync(temporary)){try{const metadata=inspect1080(temporary,job);fs.renameSync(temporary,file);job.renditions||={};job.renditions['1080p']={file,metadata,downloadedAt:new Date().toISOString(),source:'Flow upscale recovery'};job.upscale.status='completed';await save();return metadata;}catch(e){log('warning','File tải dở chưa hợp lệ: '+e.message,{stage:'upscale.reconcile',sceneId:job.sceneId});}}
-     throw Error('Yêu cầu 1080p trước chưa rõ kết quả; đối soát chưa thấy file hợp lệ. Không tự bấm lại để tránh yêu cầu trùng.');
+     progress('upscale.reconcile','Chưa thấy file tải dở hợp lệ; đối soát và tải lại 1080p từ đúng video đã có trên Flow.');
     }
-    return flow.download1080(page,job,file,save,progress,timeout,{...options,shouldStop:()=>this.stopped||options?.shouldStop?.()});
+    return flow.download1080(page,job,file,save,progress,Math.max(timeout||0,600000),{...options,shouldStop:()=>this.stopped||options?.shouldStop?.()});
    }
   });
   this.runner=new FlowRunner({state:this.state,root,persist,getAdapter,getPage:async url=>{this.checkStop();return this.flowProjects.open(url);},getSubmissionPage:ensureFlow,recordBalance:amount=>recordBalance(amount,profile.id),log});
@@ -69,14 +69,20 @@ class BulkRuntime{
  }
  async openGemini(job){
   this.checkStop();if(this.geminiPage&&!this.geminiPage.isClosed())return this.geminiPage;
+  if(job?.marker){for(const candidate of this.browser.contexts()[0].pages()){
+   if(candidate.isClosed()||!/^https:\/\/gemini\.google\.com\/app(?:\/|$)/.test(candidate.url()))continue;
+   const queries=candidate.locator('user-query');
+   if(await queries.count()&&(await queries.last().textContent())?.includes(job.marker)){this.geminiPage=candidate;job.conversationUrl=candidate.url();this.persist();return candidate;}
+  }}
   const p=await this.browser.contexts()[0].newPage();this.pages.add(p);this.geminiPage=p;
   await p.goto(job?.conversationUrl||urls.gemini,{waitUntil:'domcontentloaded',timeout:60000});return p;
  }
- async generateScript(project){
+ async generateScript(project,{fresh=false}={}){
   this.checkStop();const old=this.state.geminiJob;
   // A completed but invalid response is safe to rewrite; an uncertain send is
   // always collected from the original conversation instead of being resent.
-  const page=await this.openGemini(old),id=randomUUID(),marker='VIDEO_STUDIO_REQUEST_'+id;
+  if(fresh)this.geminiPage=null;
+  const page=await this.openGemini(fresh?null:old),id=randomUUID(),marker='VIDEO_STUDIO_REQUEST_'+id;
   if(old?.id&&/^[a-zA-Z0-9-]+$/.test(old.id))atomic(path.join(this.root,'gemini-attempts',old.id+'.json'),old);
   const prompt=buildBulkScriptPrompt(project,marker);
   const job={id,marker,prompt,pipelineId:project.pipelineId,project:structuredClone(project),profileId:this.profile.id,status:'preparing',createdAt:new Date().toISOString(),raw:''};
@@ -95,7 +101,12 @@ class BulkRuntime{
   const job=this.state.geminiJob;if(!job)throw Error('Không có yêu cầu Gemini để đối soát.');
   if(job.status==='invalid_json')return this.generateScript(job.project);
   if(!job.baseline)throw Error('Yêu cầu Gemini chưa được gửi.');
-  await this.collectScript(await this.openGemini(job),job);
+  try{await this.collectScript(await this.openGemini(job),job);}
+  catch(e){
+   if(e.code!=='GEMINI_REQUEST_NOT_FOUND')throw e;
+   this.log('warning','Không tìm thấy yêu cầu Gemini cũ sau đối soát; lưu lịch sử và gửi lại kịch bản trong hội thoại mới. Chưa tạo video Flow.',{stage:'bulk.script.resend'});
+   return this.generateScript(job.project,{fresh:true});
+  }
  }
  async reconcile(){
   this.checkStop();this.log('info','Đọc lại manifest và kết quả đã có; tiếp tục đúng bước lỗi',{stage:'bulk.reconcile'});
@@ -108,12 +119,13 @@ class BulkRuntime{
   else if(job.status!=='completed')this.pipeline.resume();
   if(this.pipeline.completion)await this.pipeline.completion;
   this.checkStop();job=this.state.productionPipeline;
-  if(job.status!=='completed'||job.done.length!==5||!job.output?.file)throw Error(job.error||'Chưa hoàn tất đủ năm bước sản xuất.');
+  if(job.status!=='completed'||job.done.length!==5||!job.output?.file){const error=Error(job.error||'Chưa hoàn tất đủ năm bước sản xuất.');error.code=job.errorCode;throw error;}
   const actual=this.library.safeFile(job.output.file),metadata=require('./mp4.cjs').inspectMp4(actual);
-  if(Math.min(metadata.width,metadata.height)<1080)throw Error('Thành phẩm chưa đủ 1080p.');
+  const minExpected=(this.item.options?.resolution==='360p')?720:1080;
+  if(Math.min(metadata.width,metadata.height)<minExpected)throw Error(`Thành phẩm chưa đủ ${minExpected}p.`);
   return {output:{file:actual,metadata},warnings:[...(job.results.cleanup?.warnings||[]),...(job.results.merge?.warnings||[])]};
  }
  async stop(){this.stopped=true;this.pipeline.pause();this.runner.pause();this.upscaler.pause();await this.postproduction.cancel();await Promise.allSettled([...this.pages].filter(p=>!p.isClosed()).map(p=>p.close()));}
- async close(){clearInterval(this.progressTimer);await Promise.allSettled([...this.pages].filter(p=>!p.isClosed()).map(p=>p.close()));}
+ async close({keepPages=false}={}){clearInterval(this.progressTimer);if(!keepPages)await Promise.allSettled([...this.pages].filter(p=>!p.isClosed()).map(p=>p.close()));}
 }
 module.exports={BulkRuntime,buildBulkScriptPrompt};

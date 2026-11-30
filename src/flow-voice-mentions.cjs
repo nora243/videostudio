@@ -16,8 +16,7 @@ async function insertVoiceMentions(page,prompt,voices,report=()=>{}){
  const input=page.locator(selector);
  // Use a real editor transaction. fill('') changes the DOM but ProseMirror may
  // restore its old document when the next mention transaction is dispatched.
- await input.focus();await input.press('Control+A');await input.press('Backspace');
- await page.waitForFunction(selector=>!document.querySelector(selector)?.innerText.trim()&&!document.querySelector(selector+' .mention-chip'),selector,{timeout:3000});
+ await require('./flow-editor.cjs').clearFlowEditor(page);
  if((await input.innerText()).trim()||(await readVoiceMentions(page)).length)throw Error('Chưa xóa được bản nháp cũ trước khi chèn chip giọng.');
  for(const part of parts){
   if(part.text){await input.press('Control+End');await page.keyboard.insertText(part.text);}

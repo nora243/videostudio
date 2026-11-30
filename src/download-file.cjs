@@ -1,12 +1,16 @@
 const fs=require('node:fs');
 const path=require('node:path');
+const os=require('node:os');
 
 // CDP connections share Chrome's download destination. Another connection can
 // leave it pointing at a deleted Playwright temporary directory. Own the path
 // and track Chrome's GUID instead of assuming Playwright owns the source file.
 async function beginDownload(page,filename){
- const directory=path.join(path.dirname(filename),'.downloads');
- fs.mkdirSync(directory,{recursive:true});
+ // Chromium's Windows download writer can fail before receiving bytes when
+ // the nested bulk-project path exceeds MAX_PATH. Stage in a short directory;
+ // Node's filesystem APIs handle the final project path after completion.
+ const base=path.join(os.tmpdir(),'vs-dl');fs.mkdirSync(base,{recursive:true});
+ const directory=fs.mkdtempSync(path.join(base,'dl-'));
  const session=await page.context().newCDPSession(page);
  const started=new Map(),progress=new Map();
  const onStart=e=>started.set(e.guid,e),onProgress=e=>progress.set(e.guid,e);
@@ -34,9 +38,10 @@ async function beginDownload(page,filename){
   },
   async close(){
    session.off('Browser.downloadWillBegin',onStart);session.off('Browser.downloadProgress',onProgress);
+   await session.send('Browser.setDownloadBehavior',{behavior:'default',eventsEnabled:false}).catch(()=>{});
    await session.detach().catch(()=>{});
-   // Chrome retains this destination after detaching. Keep the directory valid
-   // for manual browser downloads too; preserve partial files on error.
+   // Restore Chrome's normal Downloads folder and filenames for manual use.
+   // Partial files already started in our staging directory remain available.
   }
  };
 }

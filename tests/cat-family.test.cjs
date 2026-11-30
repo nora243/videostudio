@@ -21,10 +21,10 @@ test('cat series retains five identities and voices with rural continuity and fe
  assert.deepEqual(parsed.audio.speakers,production.speakers);
  const compiled=compilePrompt(parsed,[{name:'family.png',role:'character_group'}]);
  assert.match(compiled,/CHARACTER GROUP \/ FAMILY REFERENCE SHEET/);
- assert.match(compiled,/Flow voice: Charon/);
- assert.match(compiled,/Flow voice: Fenrir/);
- assert.match(compiled,/bo_bu \(Bố Bự\) uses \[Flow voice: Charon\]/);
- assert.deepEqual(sceneVoiceNames(parsed),['Charon','Fenrir']);
+ assert.match(compiled,/bo_bu \(Bố Bự\):.*Northern Vietnamese accent/);
+ assert.match(compiled,/ut_ngao \(Út Ngáo\):.*Northern Vietnamese accent/);
+ assert.doesNotMatch(compiled,/\[Flow voice:|Flow voice:/);
+ assert.deepEqual(sceneVoiceNames(parsed),[]);
  assert.match(compiled,/Match lip movements to the exact dialogue/);
  assert.match(compiled,/silent characters keep their mouths closed/);
  assert.doesNotMatch(compiled,/Speaking delivery: brisk|No spoken dialogue/);

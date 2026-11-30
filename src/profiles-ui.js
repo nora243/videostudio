@@ -6,7 +6,7 @@ document.querySelector('main').append(section);let data=null,working=false,signa
 const badge=make('button','Profile','quiet-button');badge.id='profile-indicator';badge.title='Quản lý tài khoản Google';document.querySelector('.app-status').prepend(badge);
 async function api(p){const r=await p;if(!r.ok)throw Error(r.error);return r.data;}
 function action(text,fn){const b=make('button',text,'secondary');b.type='button';b.onclick=()=>run(fn);b.dataset.profileAction='true';return b;}
-async function run(fn){if(working)return;working=true;setBusy(true);$('profiles-message').textContent='Đang xử lý…';try{await fn();$('profiles-message').textContent='Đã cập nhật.';}catch(e){$('profiles-message').textContent=e.message;}finally{working=false;await refresh(true);}}
+async function run(fn){if(working)return;working=true;setBusy(true);$('profiles-message').textContent='Đang xử lý…';try{const result=await fn();$('profiles-message').textContent=result?.loginBrowser?'Đã mở trình duyệt sạch để đăng nhập Google. Sau khi đăng nhập Flow xong, hãy đóng cửa sổ trình duyệt đó rồi bấm “Kiểm tra tín dụng”.':'Đã cập nhật.';}catch(e){$('profiles-message').textContent=e.message;}finally{working=false;await refresh(true);}}
 function setBusy(busy){for(const n of section.querySelectorAll('button,input'))n.disabled=busy;}
 function render(){const list=$('profiles-list');list.replaceChildren();$('profiles-auto').checked=data.autoSwitch;$('profiles-count').textContent=`${data.profiles.length} profile`;
 for(const [index,p]of data.profiles.entries()){

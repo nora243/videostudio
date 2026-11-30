@@ -1,5 +1,5 @@
-const {orderedReferences,referencePrompt,sceneInputs}=require('./references.cjs');
-const {NO_TEXT_PROMPT,NO_TEXT_NEGATIVE,REFERENCE_WARDROBE_PROMPT,PROJECT_HAIR_PROMPT}=require('./visual-constraints.cjs');
+const {orderedReferences,referencePrompt,compactReferencePrompt,sceneInputs}=require('./references.cjs');
+const {NO_TEXT_PROMPT,NO_TEXT_NEGATIVE,REFERENCE_WARDROBE_PROMPT,PROJECT_HAIR_PROMPT,COMPACT_SHORT_FILM_RULES}=require('./visual-constraints.cjs');
 const {reconcileFrames,attachFrames,verifyFrames}=require('./flow-frames.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -20,14 +20,39 @@ function projectUrl(value) {
 }
 function validateOptions(options) {
   if (!options || !['360p', '720p'].includes(options.resolution) || !['16:9', '9:16'].includes(options.ratio)) throw new Error('Flow hiện hỗ trợ cấu hình 360p/720p và 16:9/9:16.');
-  return { resolution: options.resolution, ratio: options.ratio, model: 'Omni 1.1 Flash', outputs: 1 };
+  const model = ['Omni 1.1 Flash', 'Omni 1.2 Flash'].includes(options.model) ? options.model : 'Omni 1.2 Flash';
+  return { resolution: options.resolution, ratio: options.ratio, model, outputs: 1 };
 }
-function compilePrompt(scene, references=[],frames=null) {
-  if (!scene || ![4, 6, 8, 10].includes(scene.duration_seconds) || !scene.video_prompt_en?.trim()) throw new Error('Mỗi cảnh cần prompt video và thời lượng 4, 6, 8 hoặc 10 giây.');
+function compilePrompt(scene, references=[],frames=null,model=scene?.model) {
+  const duration = Number(scene?.duration_seconds);
+  if (!scene || !scene.video_prompt_en?.trim() || !Number.isFinite(duration)) throw new Error('Mỗi cảnh cần prompt video và thời lượng hợp lệ.');
+  if (model === 'Omni 1.1 Flash') {
+    if (![4, 6, 8, 10].includes(duration)) throw new Error('Mỗi cảnh cần prompt video và thời lượng 4, 6, 8 hoặc 10 giây (Omni 1.1 Flash).');
+  } else if (!model) {
+    if (![4, 6, 8, 10].includes(duration) && !(duration >= 3 && duration <= 15 && scene?.model === 'Omni 1.2 Flash')) {
+      throw new Error('Mỗi cảnh cần prompt video và thời lượng 4, 6, 8 hoặc 10 giây.');
+    }
+  } else {
+    if (duration < 3 || duration > 15 || Math.round(duration) !== duration) throw new Error('Mỗi cảnh cần prompt video và thời lượng từ 3 đến 15 giây.');
+  }
   let visual=scene.video_prompt_en.trim();
   if(frames?.start)visual=visual.replace(/Use the attached five-row cat family (?:character )?reference sheet[\s\S]*?(?:Do not copy the sheet grid, labels or studio background\.|size differences of each character\.)/gi,'Preserve each cat identity, fur markings, eye color, ear features and relative body size from the attached frame images.');
   const framePrompt=frames?.start?'FRAME ANCHORS: The attached start frame is the exact initial composition and pose. '+(frames.end?'The attached end frame is the target final composition and pose. Animate the full causal motion between these frames; do not skip straight to the end pose.':'Animate forward from that start pose following the described action.')+' Use the actual frames for character appearance, scale, setting and lighting. No character reference sheet or ingredient images are attached in Frames mode; do not assume a five-row sheet is present.'+(frames.start.description?.trim()?` Start frame direction: ${frames.start.description.trim()}`:'')+(frames.end?.description?.trim()?` End frame direction: ${frames.end.description.trim()}`:''):'';
-  const wardrobe=references.some(r=>['female_lead','male_lead','character_portrait','character_group'].includes(r.role))?REFERENCE_WARDROBE_PROMPT:'';
+  const hasCharRef=references.some(r=>['female_lead','male_lead','character_portrait','character_group'].includes(r.role));
+  const flexible=Boolean(scene?.flexibleAppearance);
+  if (flexible) {
+    const coreNegatives = ['text', 'subtitles', 'logos', 'watermarks', 'face distortion', 'extra limbs'];
+    const negatives = [...new Set((scene.negative_prompt_en || '').split(/[,;]/).concat(coreNegatives).map(s => s.trim()).filter(Boolean))].join(', ');
+    return [
+      visual,
+      require('./production.cjs').audioPrompt(scene),
+      references.length ? compactReferencePrompt(references) : '',
+      framePrompt,
+      COMPACT_SHORT_FILM_RULES,
+      `Constraints: ${negatives}`
+    ].filter(Boolean).join('\n\n');
+  }
+  const wardrobe=hasCharRef?REFERENCE_WARDROBE_PROMPT:'';
   return [visual,`Constraints: ${[...new Set((scene.negative_prompt_en||'').split(/[,;]/).concat(NO_TEXT_NEGATIVE.split(',')).map(s=>s.trim()).filter(Boolean))].join(', ')}`,require('./production.cjs').audioPrompt(scene),references.length?referencePrompt(references):'',framePrompt,wardrobe,PROJECT_HAIR_PROMPT,NO_TEXT_PROMPT].filter(Boolean).join('\n\n');
 }
 function parseCost(text) {
@@ -63,21 +88,51 @@ async function chooseRadio(page, name) {
   }
   throw new Error(`Flow chưa chọn đúng ${name}.`);
 }
+async function selectModel(page, targetModel) {
+  const model = page.getByRole('button', { name: /^(Chọn nhóm mô hình|Select model family)$/i });
+  await model.waitFor({ state: 'visible', timeout: 5000 });
+  const current = await model.innerText();
+  if (current.includes(targetModel)) return;
+  await model.click();
+  await sleep(300);
+  const item = page.locator('.mat-mdc-menu-item').filter({ hasText: targetModel });
+  await item.waitFor({ state: 'visible', timeout: 5000 });
+  await item.click();
+  await sleep(400);
+  const updated = await model.innerText();
+  if (!updated.includes(targetModel)) throw new Error(`Không chọn được mô hình ${targetModel} trong Flow.`);
+}
+async function setDuration(page, duration) {
+  const targetDuration = Number(duration);
+  const sliderInput = page.locator('flow-duration-slider input[type="range"], input.mdc-slider__input[aria-label="Độ dài"]');
+  if (await sliderInput.isVisible()) {
+    if (targetDuration < 3 || targetDuration > 15) throw new Error(`Omni 1.2 Flash chỉ hỗ trợ thời lượng từ 3 đến 15 giây (yêu cầu: ${targetDuration}s).`);
+    await page.evaluate(targetSec => {
+      const input = document.querySelector('flow-duration-slider input[type="range"], input.mdc-slider__input[aria-label="Độ dài"]');
+      if (!input) throw new Error('Không tìm thấy thanh trượt độ dài video.');
+      input.value = String(targetSec - 3);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }, targetDuration);
+    await sleep(300);
+  } else {
+    await chooseRadio(page, new RegExp(`^${targetDuration} (?:giây|seconds?|s)$`));
+  }
+}
 async function configure(page, options, duration, report=()=>{}) {
   report('flow.settings','Kiểm tra mô hình, tỷ lệ, độ phân giải và thời lượng');
   projectUrl(page.url());
   await closeOverlays(page);
-  const agent = page.locator('button.agent-mode-chip');
+  const agent = page.locator('flow-agent-mode-switch button[aria-pressed], button.agent-mode-chip').first();
   if (await agent.getAttribute('aria-pressed') === 'true') await agent.click();
   if (await agent.getAttribute('aria-pressed') !== 'false') throw new Error('Không xác định được trạng thái Tác nhân Flow.');
   if (!await page.getByRole('radio', { name: /Video$/i }).isVisible()) await page.locator('button.settings-trigger-button').click();
   await chooseRadio(page, /Video$/i);
-  const model = page.getByRole('button', { name: /^(Chọn nhóm mô hình|Select model family)$/i });
-  if (!(await model.innerText()).includes(options.model)) throw new Error('Hãy chọn Omni 1.1 Flash trong Flow trước; bản đầu chỉ tự động hóa mô hình đã kiểm thử này.');
+  await selectModel(page, options.model || 'Omni 1.2 Flash');
   await chooseRadio(page, options.generationMode==='frames'?/^(?:crop_free\s*|movie\s*|image\s*)?(?:Khung hình|Frames)$/i:/^(?:chrome_extension\s*)?(?:Thành phần|Ingredients)$/i);
   await chooseRadio(page, new RegExp(`${options.ratio}$`));
   await chooseRadio(page, new RegExp(`^${options.resolution}(?:\\s|$)`));
-  await chooseRadio(page, new RegExp(`^${duration} (?:giây|seconds?|s)$`));
+  await setDuration(page, duration);
   await chooseRadio(page, /^x1$/i);
   const cost = parseCost(await page.locator('body').innerText());
   await closeOverlays(page);
@@ -100,7 +155,7 @@ async function prepare(page, scene, options, previousPrompt = '', report=()=>{})
     }
   } catch {}
 
-  const prompt = compilePrompt(scene,refs,inputs.frames);
+  const prompt = compilePrompt(scene,refs,inputs.frames,config.model);
   await closeOverlays(page);
   const input = page.locator('.ProseMirror[role="textbox"]');
   const existing = (await input.innerText()).trim();
@@ -113,8 +168,7 @@ async function prepare(page, scene, options, previousPrompt = '', report=()=>{})
   }
   let cost = await configure(page, config, scene.duration_seconds,report);
   report('flow.prompt.fill','Điền prompt cho cảnh');
-  await input.focus();await input.press('Control+A');await input.press('Backspace');
-  await page.waitForFunction(()=>!document.querySelector('.ProseMirror[role="textbox"]')?.innerText.trim(),undefined,{timeout:3000});
+  await require('./flow-editor.cjs').clearFlowEditor(page);
   await page.keyboard.insertText(prompt);
   const attachedReferenceIds = inputs.generationMode==='frames'?[]:await attachReferences(page, refs,report);
   const frameIds=inputs.generationMode==='frames'?await attachFrames(page,inputs.frames,report):null;
@@ -414,6 +468,7 @@ function newFailure(assets, job) {
 }
 async function retryFailure(page,job,asset,persist,report) {
   if(isActivityBlocked(asset.failureText))throw new Error('Flow chặn tạo video vì phát hiện hoạt động bất thường. Hãy tắt các tiện ích sửa đổi trang theo thông báo Flow, tải lại trang và thử tạo thủ công. Video Studio đã dừng, không tự thử lại.');
+  if(isPolicyBlocked(asset.failureText)){job.lastFlowError=asset.failureText;job.policyBlocked=true;await persist();throw new Error(POLICY_BLOCKED_ERROR);}
   if(job.retryPending)throw Error('Lần bấm Thử lại trước chưa xác định kết quả. Tool tạm dừng để tránh gửi trùng.');
   if((job.retryCount||0)>=MAX_GENERATION_RETRIES)throw Error('Flow vẫn báo lỗi sau 2 lần thử lại. Đã tạm dừng hàng đợi.');
   const tile=page.locator(`flow-grid-tile-container[data-studio-tile-key="${asset.key}"]`);
@@ -430,12 +485,14 @@ async function retryFailure(page,job,asset,persist,report) {
   },asset.key,{timeout:10000});
   job.retryPending=false;job.generationWaitStartedAt=new Date().toISOString();job.status='generating';await persist();
 }
+const POLICY_BLOCKED_ERROR = 'Flow từ chối tạo cảnh này do nghi ngờ vi phạm chính sách nội dung (tín dụng sẽ được Flow hoàn lại). Hãy sửa nhẹ prompt/lời thoại của cảnh rồi bấm "Tạo lại cảnh này".';
+function isPolicyBlocked(text){return /vi phạm.*chính sách|violat.*polic|content polic|safety polic/i.test(text||'');}
 function isActivityBlocked(text){return /hoạt động bất thường|unusual activity|suspicious activity/i.test(text||'');}
 async function collect(page, job, persist, timeout = GENERATION_TIMEOUT_MS, report=()=>{}, {readOnly=false,shouldStop=()=>false}={}) {
   timeout=Math.min(timeout,GENERATION_TIMEOUT_MS);
   const savedStart=Date.parse(job.generationWaitStartedAt||job.submittedAt);
   let deadline=(readOnly?Date.now():Number.isFinite(savedStart)?savedStart:Date.now())+timeout;
-  const timeoutError=()=>new Error(readOnly?'Chưa tìm thấy video khớp sau 15 giây đối soát. Có thể đối soát lại hoặc kết thúc hàng đợi để tạo lại cảnh.':`Chưa xác định được kết quả sau ${timeout>=60000?Math.round(timeout/60000)+' phút':Math.round(timeout/1000)+' giây'}. Đã tạm dừng; bấm Đối soát để đọc lại, không tự gửi lại khi chưa thấy thẻ lỗi.`);
+  const timeoutError=()=>new Error(readOnly?(isPolicyBlocked(job.lastFlowError)?POLICY_BLOCKED_ERROR:'Chưa tìm thấy video khớp sau 15 giây đối soát. Có thể đối soát lại hoặc kết thúc hàng đợi để tạo lại cảnh.'):`Chưa xác định được kết quả sau ${timeout>=60000?Math.round(timeout/60000)+' phút':Math.round(timeout/1000)+' giây'}. Đã tạm dừng; bấm Đối soát để đọc lại, không tự gửi lại khi chưa thấy thẻ lỗi.`);
   const readWithinDeadline=async read=>{
     let timer;
     try{return await Promise.race([read(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(timeoutError()),Math.max(1,deadline-Date.now()));})]);}
@@ -458,6 +515,7 @@ async function collect(page, job, persist, timeout = GENERATION_TIMEOUT_MS, repo
     }
     const failure=!job.assetId&&newFailure(snapshot,job);
     if(failure&&isActivityBlocked(failure.failureText))throw new Error('Flow phát hiện hoạt động bất thường và chặn tạo video. Hãy tắt tiện ích sửa đổi trang theo thông báo Flow, tải lại trang rồi kiểm tra tạo thủ công trước khi chạy lại Video Studio.');
+    if(failure&&isPolicyBlocked(failure.failureText)){job.lastFlowError=failure.failureText;job.policyBlocked=true;await persist();throw new Error(POLICY_BLOCKED_ERROR);}
     if(failure){if(readOnly)throw new Error('Flow báo tạo video thất bại. Có thể kết thúc hàng đợi để tạo lại cảnh.');await retryFailure(page,job,failure,persist,report);deadline=Date.now()+timeout;continue;}
     if(Date.now()>=deadline)break;
     await sleep(Math.min(2500,deadline-Date.now()));
@@ -491,28 +549,70 @@ async function download(page, job, filename, persist) {
   job.file = filename; job.metadata = metadata; job.status = 'downloaded'; job.downloadedAt = new Date().toISOString(); delete job.error; await persist();
   return metadata;
 }
+async function rebindRotatedAsbAsset(page, job, assets, persist, report = () => {}, checkStop = () => {}, verify = verifyAsset) {
+  const currentId = normalizeVideoId(job?.assetId);
+  if (!currentId || !currentId.startsWith('asb:') || !job?.prompt || !job?.configuration) return false;
+  const candidates = (assets || []).filter(a => a.video && !a.failed && a.id);
+  if (!candidates.length) return false;
+  report('upscale.rebind', 'Mã /asb/ của video vừa làm mới trên Flow; đang đối chiếu lại duy nhất theo prompt');
+  const matches = [];
+  for (const asset of candidates) {
+    checkStop();
+    let valid = false;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        valid = await verify(page, job, asset, report);
+        break;
+      } catch {
+        if (attempt === 2) break;
+        await sleep(300);
+      }
+    }
+    if (valid) matches.push(asset);
+  }
+  if (matches.length > 1) {
+    throw new Error('Có nhiều video cùng prompt trong project Flow sau khi liên kết video làm mới; dừng để tránh tải nhầm phiên bản khác.');
+  }
+  if (matches.length === 1) {
+    job.assetId = matches[0].id;
+    await persist();
+    report('upscale.rebind.done', 'Đã đối chiếu duy nhất và cập nhật mã video mới trên Flow');
+    return true;
+  }
+  return false;
+}
 async function download1080(page,job,filename,persist,report=()=>{},timeout=120000,{shouldStop=()=>false}={}){
- const checkStop=()=>{if(shouldStop())throw Error('Đã dừng tải 1080p; yêu cầu trên Flow có thể vẫn tiếp tục.');};checkStop();
- if(projectUrl(page.url())!==job.projectUrl)throw Error('Flow không ở đúng project của video cần tải 1080p.');
+ const checkStop=()=>{if(shouldStop())throw Error('Đã dừng tải upscale; yêu cầu trên Flow có thể vẫn tiếp tục.');};checkStop();
+ if(projectUrl(page.url())!==job.projectUrl)throw Error('Flow không ở đúng project của video cần tải.');
  await closeOverlays(page);report('upscale.locate','Tìm đúng mã video đã tải giữa các phiên bản Flow');
- if(!(await snapshotAssets(page,job.assetId)).some(a=>a.id===normalizeVideoId(job.assetId)&&a.video))throw Error('Chưa tìm thấy đúng mã video đã tải trên Flow. Không chọn bản khác theo prompt vì cảnh có thể đã tạo nhiều lần. Kiểm tra đúng project và phiên bản video; không cần tạo lại video.');
+ const targetId = normalizeVideoId(job.assetId);
+ const assets = await snapshotAssets(page, targetId);
+ if (!assets.some(a => a.id === targetId && a.video)) {
+  const rebound = await rebindRotatedAsbAsset(page, job, assets, persist, report, checkStop);
+  if (!rebound) throw Error('Chưa tìm thấy đúng mã video đã tải trên Flow. Không chọn bản khác theo prompt vì cảnh có thể đã tạo nhiều lần. Kiểm tra đúng project và phiên bản video; không cần tạo lại video.');
+ }
  checkStop();await closeOverlays(page);report('upscale.menu','Mở menu tải của đúng video Flow');const tile=await tileFor(page,job.assetId);await tile.hover();
  checkStop();await tile.getByRole('button',{name:/^(Tuỳ chọn khác|Tùy chọn khác|More options)$/i}).click({timeout:10000});await page.getByRole('menuitem',{name:/^(Tải xuống|Download)$/i}).click({timeout:10000});
- const item=page.getByRole('menuitem',{name:/^1080p(?:\s|$)/i});await item.waitFor({state:'visible',timeout:10000});if(!await item.isEnabled()||await item.getAttribute('aria-disabled')==='true')throw Error('Flow chưa cho phép tải 1080p cho video này.');
+ const baseRes = (job.configuration?.resolution === '360p' || (job.metadata && Math.min(job.metadata.width, job.metadata.height) <= 360)) ? 360 : 720;
+ const targetRes = baseRes <= 360 ? '720p' : '1080p';
+ const targetNum = baseRes <= 360 ? 720 : 1080;
+ const item=page.getByRole('menuitem',{name:new RegExp(`^${targetRes}(?:\\s|$)`,'i')});await item.waitFor({state:'visible',timeout:10000});if(!await item.isEnabled()||await item.getAttribute('aria-disabled')==='true')throw Error(`Flow chưa cho phép tải ${targetRes} cho video này.`);
  const transfer=await require('./download-file.cjs').beginDownload(page,filename+'.part.mp4');
- let result=null,closed=false;const onDownload=value=>{result=value;},onClose=()=>{closed=true;};page.on('download',onDownload);page.on('close',onClose);
+ let result=null,closed=false,serviceError=null;const onDownload=value=>{result=value;},onClose=()=>{closed=true;};
+ const onResponse=async response=>{try{if(new URL(response.url()).pathname.endsWith('/data/batchexecute')){const error=require('./flow-service-errors.cjs').upscaleServiceError(await response.text());if(error)serviceError=error;}}catch{}};
+ page.on('download',onDownload);page.on('close',onClose);page.on('response',onResponse);
  try{
-  checkStop();job.upscale={status:'requesting',requestedAt:new Date().toISOString()};await persist();report('upscale.request','Chọn tải bản nâng độ phân giải 1080p');await item.click({timeout:10000});job.upscale.status='waiting';await persist();report('upscale.wait','Chờ Flow chuẩn bị bản 1080p và bắt đầu tải');
-  const deadline=Date.now()+timeout;while(!result){checkStop();if(closed)throw Error('Tab Flow đã đóng khi chờ tải 1080p.');if(projectUrl(page.url())!==job.projectUrl)throw Error('Flow đã chuyển project khi chờ tải 1080p.');
+  checkStop();const history=job.upscale?.requestedAt?[...(job.upscale.history||[]),{requestedAt:job.upscale.requestedAt,status:job.upscale.status,error:job.upscale.error}]:[];job.upscale={status:'requesting',requestedAt:new Date().toISOString(),targetResolution:targetRes,...(history.length?{history}:{})};await persist();report('upscale.request',`Chọn tải bản nâng độ phân giải ${targetRes} của đúng video`);await item.click({timeout:10000});job.upscale.status='waiting';await persist();report('upscale.wait',`Chờ Flow chuẩn bị bản ${targetRes} và bắt đầu tải`);
+  const deadline=Date.now()+timeout;let nextReport=Date.now()+30000;while(!result){checkStop();if(serviceError)throw serviceError;if(closed)throw Error(`Tab Flow đã đóng khi chờ tải ${targetRes}.`);if(projectUrl(page.url())!==job.projectUrl)throw Error(`Flow đã chuyển project khi chờ tải ${targetRes}.`);
    const dialogs=page.getByRole('dialog');for(let i=0;i<await dialogs.count();i++)if(await dialogs.nth(i).isVisible())throw Error('Flow yêu cầu xác nhận thêm khi nâng độ phân giải. Tool dừng, chưa tự chấp nhận hộp thoại. Nội dung: '+(await dialogs.nth(i).innerText()).slice(0,1000));
-   if(Date.now()>=deadline)throw Error('Flow chưa trả file 1080p sau 2 phút. Không tự yêu cầu lại; kiểm tra Flow rồi thử tải riêng cảnh.');await sleep(300);
+   if(Date.now()>=deadline)throw Error(`Flow chưa trả file ${targetRes} sau ${Math.round(timeout/60000)} phút. Cảnh đã tạo vẫn được giữ để đối soát / tải lại.`);if(Date.now()>=nextReport){report('upscale.wait',`Flow vẫn đang chuẩn bị file ${targetRes}; chưa tạo lại cảnh.`);nextReport=Date.now()+30000;}await sleep(300);
   }
-  report('upscale.download','Đang tải file 1080p');job.upscale.status='downloading';await persist();fs.mkdirSync(path.dirname(filename),{recursive:true});const temporary=filename+'.part.mp4';
+  report('upscale.download',`Đang tải file ${targetRes}`);job.upscale.status='downloading';await persist();fs.mkdirSync(path.dirname(filename),{recursive:true});const temporary=filename+'.part.mp4';
   // Save into the same staging file used by MP4 validation.
   await transfer.save(result,180000,shouldStop);
-  checkStop();report('upscale.validate','Kiểm tra MP4, độ phân giải và thời lượng');const metadata=require('./media-quality.cjs').inspect1080(temporary,job);
-  fs.renameSync(temporary,filename);job.renditions||={};job.renditions['1080p']={file:filename,metadata,downloadedAt:new Date().toISOString(),source:'Flow upscale'};job.upscale={...job.upscale,status:'completed',completedAt:new Date().toISOString()};job.status='downloaded';job.downloadedAt||=new Date().toISOString();delete job.error;await persist();report('upscale.done','Đã lưu bản 1080p hợp lệ; ưu tiên cho hậu kỳ');return metadata;
- }finally{page.off('download',onDownload);page.off('close',onClose);await transfer.close();}
+  checkStop();report('upscale.validate','Kiểm tra MP4, độ phân giải và thời lượng');const metadata=require('./media-quality.cjs').inspectUpscale(temporary,job,targetNum);
+  fs.renameSync(temporary,filename);job.renditions||={};job.renditions[targetRes]={file:filename,metadata,downloadedAt:new Date().toISOString(),source:'Flow upscale'};job.upscale={...job.upscale,status:'completed',completedAt:new Date().toISOString(),targetResolution:targetRes};job.status='downloaded';job.downloadedAt||=new Date().toISOString();delete job.error;await persist();report('upscale.done',`Đã lưu bản ${targetRes} hợp lệ; ưu tiên cho hậu kỳ`);return metadata;
+ }finally{page.off('download',onDownload);page.off('close',onClose);page.off('response',onResponse);await transfer.close();}
 }
 async function submit(page, job, persist) {
   if (projectUrl(page.url()) !== job.projectUrl) throw new Error('Flow đã chuyển sang dự án khác.');
@@ -533,4 +633,4 @@ async function submit(page, job, persist) {
   job.status = 'generating'; await persist();
 }
 
-module.exports = { projectUrl, validateOptions, compilePrompt, parseCost, prepare, configure, balance, submit, snapshotAssets, collect, download,download1080, closeOverlays, sleep, attachReference,attachReferences,removeReference,referenceIds, newFailure, attachVoice, attachVoices, attachedVoiceNames, removeAllVoiceChips, sceneVoiceNames, sceneSpeakingSpeakers, GENERATION_TIMEOUT_MS, MAX_GENERATION_RETRIES };
+module.exports = { projectUrl, validateOptions, compilePrompt, parseCost, prepare, configure, selectModel, setDuration, balance, submit, snapshotAssets, collect, download,download1080, rebindRotatedAsbAsset, closeOverlays, sleep, attachReference,attachReferences,removeReference,referenceIds, newFailure, isPolicyBlocked, attachVoice, attachVoices, attachedVoiceNames, removeAllVoiceChips, sceneVoiceNames, sceneSpeakingSpeakers, GENERATION_TIMEOUT_MS, MAX_GENERATION_RETRIES };

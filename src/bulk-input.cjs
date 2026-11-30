@@ -46,23 +46,24 @@ function validateBulkInput(raw,{baseDirectory,savedTemplates=[]}={}){
    const preset=catalog.get(input.templateId);if(!preset)throw Error('Không tìm thấy mẫu templateId: '+input.templateId);
    for(const field of ['brief','style','ratio','scenes','sceneDuration'])if(input[field]===undefined||input[field]==='')throw Error('Thiếu '+field+'.');
    const production=structuredClone(preset.production);production.templateId=preset.id;production.direction=preset.direction;production.instructions=preset.instructions;
+   const model=input.model||'Omni 1.2 Flash';if(!['Omni 1.1 Flash','Omni 1.2 Flash'].includes(model))throw Error('model phải là "Omni 1.2 Flash" hoặc "Omni 1.1 Flash".');
    const project=validateProject({...input,sceneDuration:normalizeSceneDuration(input.sceneDuration),production});
    if(project.production.audioMode==='external'&&(project.production.narration||project.production.dialogue))throw Error('Mẫu yêu cầu lồng tiếng hậu kỳ riêng. Hàng loạt hiện cần âm thanh native để ra thành phẩm đầy đủ tự động.');
    if(!['9:16','16:9'].includes(project.ratio))throw Error('Flow cần ratio 9:16 hoặc 16:9.');
-   const resolution=input.resolution||'720p';if(!['360p','720p'].includes(resolution))throw Error('resolution phải là 360p hoặc 720p.');
+   const resolution=input.resolution||'360p';if(!['360p','720p'].includes(resolution))throw Error('resolution phải là 360p hoặc 720p.');
    if(!Array.isArray(input.referenceImages)||!input.referenceImages.length)throw Error('Thiếu referenceImages: cần ít nhất một ảnh tham chiếu chung.');
    const references=input.referenceImages.map((r,i)=>{
     if(!r||!ROLES[r.role]||typeof r.path!=='string'||!r.path.trim())throw Error(`Ảnh ${i+1}: thiếu path hoặc role không hợp lệ.`);
     const file=imageFile(path.resolve(base,r.path));return {path:file,role:r.role,description:String(r.description||'').slice(0,5000)};
    });
    for(const s of project.production.speakers)if(s.imagePath)s.imagePath=imageFile(path.resolve(base,s.imagePath));
-   jobs.push({id:input.id,project,options:{ratio:project.ratio,resolution},references,templateName:preset.name});
+   jobs.push({id:input.id,project,options:{ratio:project.ratio,resolution,model},references,templateName:preset.name});
   }catch(e){errors.push(prefix+e.message);}
  }
  return {ok:!errors.length,errors,jobs,outputDirectory,policy:{minCredits:MIN_CREDITS,maxRetries:2,finalResolution:'1080p',stages:['script','videos','upscale','cleanup','merge']}};
 }
 function sampleInput(){return {version:1,outputDirectory:'./bulk-output',projects:[
- {id:'review-bom-xang',title:'Đợi đèn xăng sáng mới đổ?',brief:'Giải thích dễ hiểu về bơm xăng, thói quen sử dụng và cách chăm sóc xe; ví dụ thực tế trong gara.',templateId:'gara-review',style:'Dân dã, đời thường — tự quay bằng điện thoại',ratio:'9:16',scenes:'auto',sceneDuration:'auto',resolution:'720p',referenceImages:[{path:'./images/em-gai-gara.png',role:'female_lead',description:'Ảnh toàn thân quy định trang phục; chân dung quy định khuôn mặt và kiểu tóc.'}]},
- {id:'nha-meo-tivi',title:'Tranh nhau xem tivi',brief:'Cả nhà mèo tranh điều khiển tivi; Út Ngáo gây một hiểu lầm vui, kết thúc ấm áp.',templateId:'cat-family',style:'Dân dã, đời thường — tự quay bằng điện thoại',ratio:'9:16',scenes:6,sceneDuration:8,resolution:'720p',referenceImages:[{path:'./images/gia-dinh-meo.png',role:'character_group',description:'Năm hàng: Bố Bự, Mẹ Mướp, Tí Hổ, Chị Na, Út Ngáo.'}]}
+ {id:'review-bom-xang',title:'Đợi đèn xăng sáng mới đổ?',brief:'Giải thích dễ hiểu về bơm xăng, thói quen sử dụng và cách chăm sóc xe; ví dụ thực tế trong gara.',templateId:'gara-review',style:'Dân dã, đời thường — tự quay bằng điện thoại',ratio:'9:16',scenes:'auto',sceneDuration:'auto',model:'Omni 1.2 Flash',resolution:'360p',referenceImages:[{path:'./images/em-gai-gara.png',role:'female_lead',description:'Ảnh toàn thân quy định trang phục; chân dung quy định khuôn mặt và kiểu tóc.'}]},
+ {id:'nha-meo-tivi',title:'Tranh nhau xem tivi',brief:'Cả nhà mèo tranh điều khiển tivi; Út Ngáo gây một hiểu lầm vui, kết thúc ấm áp.',templateId:'cat-family',style:'Dân dã, đời thường — tự quay bằng điện thoại',ratio:'9:16',scenes:6,sceneDuration:8,model:'Omni 1.2 Flash',resolution:'360p',referenceImages:[{path:'./images/gia-dinh-meo.png',role:'character_group',description:'Năm hàng: Bố Bự, Mẹ Mướp, Tí Hổ, Chị Na, Út Ngáo.'}]}
  ]};}
 module.exports={validateBulkInput,sampleInput,templateCatalog,imageFile,normalizeSceneDuration,MIN_CREDITS,TEMPLATE_IDS};

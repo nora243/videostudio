@@ -67,12 +67,14 @@ class VideoLibrary{
     if(!project.scenes.has(job.sceneId))project.scenes.set(job.sceneId,{id:job.sceneId,description:job.scene?.description_vi||'',versions:[]});
     const scene=project.scenes.get(job.sceneId),jobId=validId(job.id)?job.id:`legacy-${index}`;
     const media=bestMedia(job,this.root),files=availableMedia(job,this.root),available=Boolean(media);
-    scene.versions.push({id:`${batch.id}:${jobId}`,batchId:batch.id,jobId,sceneId:job.sceneId,status:job.status,available,missing:Boolean((job.file||Object.keys(job.renditions||{}).length)&&!available),createdAt:job.downloadedAt||job.generatedAt||job.submittedAt||batch.createdAt,metadata:media?.metadata||job.metadata||{},size:files.reduce((sum,f)=>sum+f.size,0),fileCount:files.length,quality:media?.quality||null,has1080:files.some(f=>resolution(f.metadata)>=1080),upscale:job.upscale||null,projectUrl:job.projectUrl||batch.projectUrl||null,prompt:job.prompt||job.scene?.video_prompt_en||'',negativePrompt:job.scene?.negative_prompt_en||'',voiceover:job.scene?.voiceover_vi||'',configuration:{...(job.configuration||batch.options||{}),...(media&&resolution(media.metadata)?{resolution:`${resolution(media.metadata)}p`}:{})},error:job.error||'',assetId:job.assetId||null,cost:job.reserved??job.cost??0});
+    const targetRes = (Number((job.configuration||batch.options||{}).resolution?.replace('p','')) <= 360) ? 720 : 1080;
+    scene.versions.push({id:`${batch.id}:${jobId}`,batchId:batch.id,jobId,sceneId:job.sceneId,status:job.status,available,missing:Boolean((job.file||Object.keys(job.renditions||{}).length)&&!available),createdAt:job.downloadedAt||job.generatedAt||job.submittedAt||batch.createdAt,metadata:media?.metadata||job.metadata||{},size:files.reduce((sum,f)=>sum+f.size,0),fileCount:files.length,quality:media?.quality||null,has1080:files.some(f=>resolution(f.metadata)>=1080),hasUpscale:files.some(f=>resolution(f.metadata)>=targetRes),upscaleTarget:targetRes,upscale:job.upscale||null,projectUrl:job.projectUrl||batch.projectUrl||null,prompt:job.prompt||job.scene?.video_prompt_en||'',negativePrompt:job.scene?.negative_prompt_en||'',voiceover:job.scene?.voiceover_vi||'',configuration:{...(job.configuration||batch.options||{}),...(media&&resolution(media.metadata)?{resolution:`${resolution(media.metadata)}p`}:{})},error:job.error||'',assetId:job.assetId||null,cost:job.reserved??job.cost??0});
    }
   }
   const result=[];
   for(const project of projects.values()){
    const snapshot=this.readProject(project.id);
+   project.hasFinal=false;try{if(snapshot?.productionPipeline?.status==='completed'&&snapshot.productionPipeline.output?.file){this.safeFile(snapshot.productionPipeline.output.file);project.hasFinal=true;}}catch{}
    for(const scene of snapshot?.storyboard?.scenes||[]){
     if(!project.scenes.has(scene.id))project.scenes.set(scene.id,{id:scene.id,description:scene.description_vi||'',versions:[]});
     else project.scenes.get(scene.id).description=scene.description_vi||project.scenes.get(scene.id).description;

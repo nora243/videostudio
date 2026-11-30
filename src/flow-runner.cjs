@@ -32,7 +32,7 @@ class FlowRunner {
     if (!this.state.flowProject?.url) throw new Error('Hãy gắn dự án Flow trước.');
     if (!Array.isArray(sceneIds) || !sceneIds.length || new Set(sceneIds).size !== sceneIds.length) throw new Error('Chọn ít nhất một cảnh, không trùng.');
     const scenes = sceneIds.map(id => require('./production.cjs').resolveSceneVoices(this.state.storyboard?.scenes.find(scene=>scene.id===id),this.state.project?.production));
-    for (const scene of scenes) adapter.compilePrompt(scene);
+    for (const scene of scenes) adapter.compilePrompt(scene, [], null, options.model);
     const batch = { id:randomUUID(), projectId:this.state.activeProjectId||null,projectSnapshot:structuredClone(this.state.project||{}),storyboardSnapshot:structuredClone(this.state.storyboard),title:this.state.storyboard.title, createdAt:new Date().toISOString(), projectUrl:this.state.flowProject.url, options, spent:0, status:'paused', jobs:scenes.map(scene=>({ id:randomUUID(), sceneId:scene.id, scene:structuredClone(scene), status:'queued', projectUrl:this.state.flowProject.url })) };
     if(context.pipelineId)batch.pipelineId=context.pipelineId;
     if(this.state.activeBrowserProfileId)batch.profileId=this.state.activeBrowserProfileId;

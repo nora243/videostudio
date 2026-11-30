@@ -10,8 +10,8 @@ test('review uses current speaker descriptions and regions without requiring a F
  assert.equal(validateAudio(resolved.audio).voiceStrategy,'text');assert.deepEqual(sceneSpeakingSpeakers(resolved),[]);
  assert.match(prompt,/Warm mature female voice/);assert.match(prompt,/Southern Vietnamese accent/);assert.match(prompt,/Xin chào/);assert.doesNotMatch(prompt,/Flow voice:|voice chip|Old custom voice|Northern Vietnamese/);
 });
-test('cat-family keeps Flow chips even if an old scene carries review delivery metadata',()=>{
- const p=scriptPresets.catProfile(),old=scene(p);old.audio.delivery='brisk';old.audio.voiceStrategy='text';
+test('cat-family also uses descriptive voice text without Flow audio chips',()=>{
+ const p=scriptPresets.catProfile(),old=scene(p);old.audio.delivery='brisk';old.audio.voiceStrategy='flow';
  const resolved=resolveSceneVoices(old,p),prompt=compilePrompt(resolved);
- assert.equal(resolved.audio.voiceStrategy,'flow');assert.equal(sceneSpeakingSpeakers(resolved).length,1);assert.match(prompt,/\[Flow voice: Charon\]/);assert.doesNotMatch(prompt,/Authentic native Northern Vietnamese accent/);
+ assert.equal(resolved.audio.voiceStrategy,'text');assert.deepEqual(sceneSpeakingSpeakers(resolved),[]);assert.match(prompt,/Authentic native Northern Vietnamese accent/);assert.doesNotMatch(prompt,/\[Flow voice:|Flow voice:/);
 });

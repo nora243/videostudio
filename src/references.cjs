@@ -20,7 +20,19 @@ function assertSceneImageChoice(items,sceneId,role,excludeId){
  if(local.some(r=>frame?ROLES[r.role]:FRAME_ROLES[r.role]))throw Error(frame?'Hãy gỡ hết ảnh tham chiếu riêng của cảnh trước khi chọn khung hình đầu/cuối.':'Hãy gỡ hết khung hình đầu/cuối của cảnh trước khi chọn ảnh tham chiếu riêng.');
 }
 function sceneInputs(items=[],sceneId,scene){
- if(scene){const text=[scene.description_vi,scene.video_prompt_en,...(scene.audio?.dialogue||[]).map(d=>d.speaker)].join(' ').toLowerCase();items=items.filter(r=>!r.managedPortrait||[r.speakerId,r.speakerName].some(v=>v&&text.includes(v.toLowerCase())));}
+ if(scene){
+  const text=[scene.description_vi,scene.video_prompt_en,...(scene.audio?.dialogue||[]).map(d=>d.speaker)].join(' ').toLowerCase();
+  const charIds=Array.isArray(scene.characterIds)?scene.characterIds.map(v=>String(v).toLowerCase()):null;
+  const settingIds=Array.isArray(scene.settingIds)?scene.settingIds.map(v=>String(v).toLowerCase()):scene.settingId?[String(scene.settingId).toLowerCase()]:null;
+  items=items.filter(r=>{
+   if(r.managedPortrait){
+    if(charIds)return charIds.includes(String(r.speakerId||'').toLowerCase());
+    return [r.speakerId,r.speakerName].some(v=>v&&text.includes(v.toLowerCase()));
+   }
+   if(r.managedSetting&&settingIds)return settingIds.includes(String(r.settingId||'').toLowerCase());
+   return true;
+  });
+ }
 
  const local=items.filter(r=>r.sceneId===sceneId),overrides=new Set(local.filter(r=>ROLES[r.role]).map(r=>r.role));
  if(['start_frame','end_frame'].some(role=>local.filter(r=>r.role===role).length>1))throw Error('Mỗi cảnh chỉ được có một ảnh bắt đầu và một ảnh kết thúc.');
@@ -35,4 +47,5 @@ function allOrderedReferences(items=[]){
  if(!Array.isArray(items)||items.some(r=>(!ROLES[r.role]&&!FRAME_ROLES[r.role])||!r.name))throw Error('Vai trò ảnh tham chiếu không hợp lệ.');
  return [...orderedReferences(items.filter(r=>ROLES[r.role])),...items.filter(r=>FRAME_ROLES[r.role])];
 }
-module.exports={syncCharacterReferences,ROLES,FRAME_ROLES,references,orderedReferences,allOrderedReferences,sceneInputs,referencePrompt,assertSceneImageChoice};
+function compactReferencePrompt(items=[]){const list=orderedReferences(items);if(!list.length)return '';return 'ATTACHED REFERENCES (exact order):\n'+list.map((r,i)=>{if(r.role==='character_portrait')return `Image ${i+1} [${r.name}]: Head-only face identity for ${r.speakerId||r.displayName||r.name}${r.speakerName?` (${r.speakerName})`:''}. Use ONLY for facial likeness; dress character strictly per scene prompt outfit & hair.`;if(r.role==='setting')return `Image ${i+1} [${r.name}]: Setting/environment — ${r.displayName||r.name}. Match architecture, layout and props.`;return `Image ${i+1} [${r.name}]: ${r.role}${r.description?.trim()?` — ${r.description.trim()}`:''}.`;}).join('\n');}
+module.exports={syncCharacterReferences,ROLES,FRAME_ROLES,references,orderedReferences,allOrderedReferences,sceneInputs,referencePrompt,compactReferencePrompt,assertSceneImageChoice};

@@ -37,6 +37,13 @@ test('never imports an old answer as the new response', async () => {
   assert.equal(progress, 0);
 });
 
+test('saves the routed Gemini conversation before an answer exists',async()=>{
+ const job={marker:'REQUEST',baseline:{count:0,key:''},conversationUrl:'https://gemini.google.com/app'};let saved;
+ const page={url:()=> 'https://gemini.google.com/app/actual-chat',isClosed:()=>false,locator:selector=>selector==='user-query'?{count:async()=>1,last:()=>({textContent:async()=> 'REQUEST'})}:{count:async()=>0}};
+ await assert.rejects(collectGemini(page,job,()=>{saved=job.conversationUrl;},1),/3 phút/);
+ assert.equal(saved,'https://gemini.google.com/app/actual-chat');
+});
+
 test('explicit resend can replace only the matching previous prompt left in composer',async()=>{
  const matching=mockComposer('Original prompt');
  await sendGemini(matching.page,'Retried prompt',()=>matching.events.push('persisted'),{allowedDraft:'Original prompt'});

@@ -7,6 +7,36 @@ function input(root){const image=path.join(root,'lead.png');fs.writeFileSync(ima
 const profile=(id,amount=100,enabled=true,ready=true)=>({id,name:id,enabled,ready,balance:{amount}});
 function plan(root,count=3){return {ok:true,outputDirectory:path.join(root,'output'),jobs:Array.from({length:count},(_,i)=>({id:'job-'+i,project:{title:'Project '+i},templateName:'Review',references:[],options:{}}))};}
 function output(item){fs.mkdirSync(item.directory,{recursive:true});const file=path.join(item.directory,'result.mp4');fs.writeFileSync(file,'fake-verified-runtime-output');return {output:{file}};}
+test('Flow unusual-activity refusal stops automatic retries immediately and preserves the project',async t=>{
+ const root=fixture(t);let calls=0;const runner=new BulkRunner({root,getProfiles:()=>[profile('a')],probe:async()=>100,retryDelayMs:0,createRuntime:async()=>({run:async()=>{calls++;const error=Error('Flow service refusal');error.code='FLOW_UNUSUAL_ACTIVITY';throw error;},close:async()=>{}})});
+ runner.start(plan(root,1));await runner.completion;assert.equal(calls,1);assert.equal(runner.run.items[0].status,'failed');assert.equal(runner.run.items[0].attempt,1);assert.equal(runner.run.items[0].errorCode,'FLOW_UNUSUAL_ACTIVITY');
+});
+test('manual retry keeps completed projects and saved ownership, reconciles and grants three fresh attempts',async t=>{
+ const root=fixture(t);let fail=true,calls=[],reconciles=0;
+ const options={root,getProfiles:()=>[profile('a'),profile('b')],probe:async()=>100,retryDelayMs:0,createRuntime:async({item,profile:p})=>({reconcile:async()=>{reconciles++;},run:async()=>{calls.push([item.id,p.id]);if(fail&&item.id==='job-0')throw Error('temporary');return output(item);},close:async()=>{}})};
+ const runner=new BulkRunner(options);runner.start(plan(root,2));await runner.completion;
+ const owner=runner.run.items[0].profileId,completed=runner.run.items[1].output;
+ const restored=new BulkRunner(options);fail=false;calls=[];reconciles=0;
+ restored.retry('job-0');assert.throws(()=>restored.retry(),/./);await restored.completion;
+ assert.deepEqual(calls,[['job-0',owner]]);assert.equal(reconciles,1);assert.equal(restored.run.status,'completed');assert.equal(restored.run.items[0].attempt,1);assert.equal(restored.run.items[0].retryHistory[0].attempt,3);assert.equal(restored.run.items[1].output,completed);
+ assert.throws(()=>restored.retry('job-1'),/./);
+});
+test('retry all errors clears skipped flags but preserves saved progress and folders',async t=>{
+ const root=fixture(t);let fail=true;
+ const runner=new BulkRunner({root,getProfiles:()=>[profile('a')],probe:async()=>100,retryDelayMs:0,createRuntime:async({item})=>({reconcile:async()=>{},run:async()=>{if(fail)throw Error('temporary');assert.deepEqual(item.done,['script']);return output(item);},close:async()=>{}})});
+ runner.start(plan(root,2));await runner.completion;const directories=runner.run.items.map(i=>i.directory);
+ runner.run.items[1].status='skipped';runner.run.items[1].skipRequested=true;for(const item of runner.run.items)item.done=['script'];fail=false;
+ runner.retry();await runner.completion;assert.equal(runner.run.status,'completed');assert.deepEqual(runner.run.items.map(i=>i.directory),directories);assert.equal(runner.run.items.some(i=>i.skipRequested),false);
+});
+test('retrying one project probes only its owner and does not lease unrelated queued projects',async t=>{
+ const root=fixture(t),probed=[],leases=[];let fail=true,kept;
+ const runner=new BulkRunner({root,getProfiles:()=>[profile('a'),profile('b')],probe:async p=>{probed.push(p.id);return 100;},retryDelayMs:0,createRuntime:async({item,profile:p})=>({reconcile:async()=>{},run:async()=>{leases.push([item.id,p.id]);if(fail)throw Error('temporary');return output(item);},close:async options=>{kept=options.keepPages;}})});
+ runner.start(plan(root,2));await runner.completion;assert.equal(kept,true);
+ const owner=runner.run.items[0].profileId;runner.run.items[1].status='queued';delete runner.run.items[1].profileId;
+ probed.length=0;leases.length=0;fail=false;
+ runner.retry('job-0');await runner.completion;
+ assert.deepEqual(probed,[owner]);assert.deepEqual(leases,[['job-0',owner]]);assert.equal(runner.run.items[1].status,'queued');assert.equal(kept,false);
+});
 test('JSON sample resolves image paths and latest template settings, including per-genre voices',t=>{
  const root=fixture(t),raw=input(root),production=require('../src/script-presets.js').scriptPresets.profile();production.character='Latest saved character';
  const result=validateBulkInput(raw,{baseDirectory:root,savedTemplates:[{id:'gara-review',name:'Review updated',direction:'review',instructions:'Latest formula',production}]});
@@ -67,6 +97,7 @@ test('restart preserves original profile ownership for interrupted paid work',as
  runner.run={id:'run-1',directory:path.join(root,'run-1'),outputDirectory:p.outputDirectory,successDirectory:path.join(root,'success'),status:'running',items:[{...p.jobs[0],directory:path.join(root,'job-0'),status:'running',profileId:'a',attempt:1}],profiles:[],events:[]};fs.mkdirSync(runner.run.directory);runner.save();
  const restored=new BulkRunner({root,getProfiles:()=>[profiles[1]],probe:async()=>100,createRuntime:async()=>{leased=true;throw Error('Wrong owner');}});
  assert.equal(restored.run.items[0].status,'interrupted');restored.resume();await restored.completion;assert.equal(leased,undefined);assert.equal(restored.run.status,'paused');assert.equal(restored.run.items[0].profileId,'a');
+ assert.match(restored.run.items[0].blockedReason,/Profile/);
 });
 test('template snapshots survive restart while status payloads exclude large template contents',async t=>{
  const root=fixture(t),p=plan(root,1);p.jobs[0].project.production={character:'Frozen original character',geminiPrompt:'Saved formula'};

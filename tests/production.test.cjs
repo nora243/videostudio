@@ -44,7 +44,7 @@ test('legacy saved character mention instructions are removed when building imag
  assert.doesNotMatch(prompt,/@ID|@em_gai|@khach/);assert.match(prompt,/Em gái gara enters the garage/);assert.match(prompt,/ảnh nhóm được đính kèm/);
 });
 
-test('custom Flow voices override base voices in prompt tags and summaries', () => {
+test('custom Flow voices do not emit Flow voice chips and use descriptive voice text', () => {
  const customScene = {
   ...scene,
   audio: {
@@ -53,9 +53,9 @@ test('custom Flow voices override base voices in prompt tags and summaries', () 
   }
  };
  const prompt = compilePrompt(customScene);
- assert.match(prompt, /\[Flow voice: Em gái gara tuỳ chỉnh\]/);
- assert.match(prompt, /Flow voice: Em gái gara tuỳ chỉnh/);
- assert.match(prompt, /em_gai \(Em gái gara\) uses \[Flow voice: Em gái gara tuỳ chỉnh\]/);
+ assert.doesNotMatch(prompt, /\[Flow voice:|Flow voice:/);
+ assert.match(prompt, /em_gai \(Em gái gara\):/);
+ assert.match(prompt, /Southern Vietnamese accent/);
 });
 
 test('flow voices: matchSpeakerToCustomVoice matches character names and base voices', () => {

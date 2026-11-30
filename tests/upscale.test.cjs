@@ -19,3 +19,28 @@ test('pause interrupts current wait and leaves later scenes unsent',async t=>{
  assert.equal(timeout,120000);job.upscale={status:'waiting',requestedAt:'now'};await save();f.runner.pause();assert.equal(shouldStop(),true);throw Error('Paused');
  }});f.runner.start({projectId:'project-a'});await f.runner.run();assert.equal(f.runner.busy,false);assert.equal(f.runner.queue.status,'paused');assert.equal(f.runner.queue.items[0].status,'interrupted');assert.equal(f.runner.queue.items[1].status,'queued');
 });
+
+test('360p video upscales to 720p and validates correctly',async t=>{
+ const f=fixture(t,async({job,file,persist})=>{
+   fs.mkdirSync(path.dirname(file),{recursive:true});
+   fs.writeFileSync(file,'valid-720p');
+   job.renditions={'720p':{file,metadata:{width:720,height:1280,duration:8},downloadedAt:'now'}};
+   job.upscale={status:'completed',targetResolution:'720p'};
+   await persist();
+ });
+ const b=f.state.flowBatch;
+ b.jobs[0].configuration.resolution='360p';
+ b.jobs[0].metadata={width:360,height:640,duration:8};
+ const directory=path.join(f.root,'batches',b.id);
+ fs.writeFileSync(path.join(directory,'manifest.json'),JSON.stringify(b));
+ f.library.bootstrap(f.state);
+
+ f.runner.start({projectId:'project-a',sceneId:b.jobs[0].sceneId});
+ assert.equal(f.runner.queue.items.length,1);
+ await f.runner.run();
+ assert.equal(f.runner.queue.status,'completed');
+ const project=f.library.list().projects[0];
+ const scene1=project.scenes.find(s=>s.id===b.jobs[0].sceneId);
+ assert.equal(scene1.versions[0].hasUpscale,true);
+ assert.ok(f.library.findVersion('project-a',b.id,b.jobs[0].id).file.endsWith('-720p.mp4'));
+});

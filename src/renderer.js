@@ -206,7 +206,7 @@ $('export-storyboard').addEventListener('click', () => {
 $('script-nav').addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); $('script-nav').click(); } });
 
 let flowUiBusy=false,flowQueueVersion='';
-function flowOptions(){return{resolution:$('flow-resolution').value,ratio:$('ratio').value};}
+function flowOptions(){return{model:$('flow-model')?.value||'Omni 1.2 Flash',resolution:$('flow-resolution')?.value||'720p',ratio:$('ratio').value};}
 function renderFlowStatus(data){
   const busy=flowUiBusy||data.flowBusy||data.pipelineBusy,batch=data.flowBatch;
   const labels={queued:'Chờ gửi',preparing:'Chuẩn bị',submitting:'Đang gửi',generating:'Flow đang tạo',generated:'Đã tạo · chờ tải',downloading:'Đang tải',downloaded:'Đã tải',needs_review:'Cần đối soát',download_failed:'Cần tải lại',failed:'Chưa gửi được',cancelled:'Đã bỏ qua'};
@@ -214,7 +214,7 @@ function renderFlowStatus(data){
   $('flow-project-info').textContent=data.flowProject?`Project riêng của dự án: ${data.flowProject.url}${data.flowProject.warning?' · '+data.flowProject.warning:''}`:'Khi chuẩn bị hoặc tạo video, tool sẽ tự tạo project Flow riêng và lưu liên kết cho dự án này.';
   $('flow-bind').textContent=data.flowProject?'Mở project Flow':'Tạo project Flow cho dự án';
   $('flow-reference-info').textContent=data.flowReference?`Ảnh chung: ${data.flowReference.name}. Tool sẽ upload/chọn và gắn ảnh này cho từng cảnh.`:'Chưa chọn ảnh tham chiếu. Có thể tạo bằng prompt hoặc chọn cùng một ảnh để tăng nhất quán nhân vật.';
-  for(const id of ['flow-bind','flow-reference','flow-clear-reference','flow-resolution','flow-scene'])$(id).disabled=busy;
+  for(const id of ['flow-bind','flow-reference','flow-clear-reference','flow-model','flow-resolution','flow-scene'])$(id)&&($(id).disabled=busy);
   for(const id of ['flow-prepare','flow-one','flow-start'])$(id).disabled=busy||!data.storyboard;
   $('flow-pause').disabled=!data.flowBusy;
   for(const id of ['flow-resume','flow-recover','flow-finish'])$(id).disabled=busy||!batch;

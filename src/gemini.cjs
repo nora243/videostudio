@@ -66,8 +66,11 @@ async function collectGemini(page, job, onProgress = () => {}, timeout = 180000)
     if (page.isClosed() || !isServiceUrl('gemini', page.url())) throw new Error('Tab Gemini đã đóng hoặc chuyển trang. Kết nối lại rồi bấm Lấy lại phản hồi; tool sẽ không gửi lại prompt.');
     const queries = page.locator('user-query');
     const latestQuery = await queries.count() ? await queries.last().textContent() : '';
-    if (!latestQuery?.includes(job.marker) && Date.now() - started > 15000) throw new Error('Không thấy yêu cầu này trong hội thoại hiện tại. Hãy mở đúng hội thoại Gemini rồi bấm Lấy lại phản hồi. Nếu yêu cầu không xuất hiện hoặc Gemini không trả lời, bấm Gửi lại prompt để gửi lại yêu cầu trước.');
+    if (!latestQuery?.includes(job.marker) && Date.now() - started > 15000) {const error=new Error('Không thấy yêu cầu này trong hội thoại hiện tại. Hãy mở đúng hội thoại Gemini rồi bấm Lấy lại phản hồi. Nếu yêu cầu không xuất hiện hoặc Gemini không trả lời, bấm Gửi lại prompt để gửi lại yêu cầu trước.');error.code='GEMINI_REQUEST_NOT_FOUND';throw error;}
     if (latestQuery?.includes(job.marker)) {
+      // Save the conversation URL as soon as Gemini routes the submitted query,
+      // even if there is no answer yet. /app alone cannot restore a conversation.
+      if(job.conversationUrl&&job.conversationUrl!==page.url()){job.conversationUrl=page.url();await onProgress(previous);}
       const snapshot = await responseSnapshot(page);
       const isNew = snapshot.key ? snapshot.key !== job.baseline.key : snapshot.count > job.baseline.count;
       if (isNew && snapshot.text.trim()) {

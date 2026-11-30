@@ -8,10 +8,10 @@ function validateProduction(p){
  if(p.geminiPrompt && (typeof p.geminiPrompt!=='string'||p.geminiPrompt.length>100000))throw new Error('Prompt Gemini tối đa 100.000 ký tự.');
  return {geminiPrompt:text(p.geminiPrompt,100000),templateId:text(p.templateId,100),channel:text(p.channel,100),direction:text(p.direction,100),instructions:text(p.instructions),character:text(p.character,3000),lockReference:p.lockReference===true,audioMode:p.audioMode==='external'?'external':'native',narration:Boolean(p.narration),dialogue:Boolean(p.dialogue),ambience:text(p.ambience,1500),music:text(p.music,1500),speakers};
 }
-function voiceStrategy(audio){return audio?.voiceStrategy==='text'||(!audio?.voiceStrategy&&audio?.delivery==='brisk')?'text':'flow';}
+function voiceStrategy(){return 'text';}
 function validateAudio(audio){
  if(!audio||typeof audio!=='object'||!Array.isArray(audio.dialogue)||audio.dialogue.length>30)throw new Error('Âm thanh cảnh cần danh sách lời thoại hợp lệ.');
- return {mode:audio.mode==='external'?'external':'native',narrator:text(audio.narrator,40),dialogue:audio.dialogue.map(d=>({speaker:text(d.speaker,40),text:text(d.text,3000)})),ambience:text(audio.ambience,1500),music:text(audio.music,1500),speakers:validateProduction({speakers:audio.speakers}).speakers,...(audio.voiceStrategy?{voiceStrategy:voiceStrategy(audio)}:{}),...(audio.delivery==='brisk'?{delivery:'brisk'}:{})};
+ return {mode:audio.mode==='external'?'external':'native',narrator:text(audio.narrator,40),dialogue:audio.dialogue.map(d=>({speaker:text(d.speaker,40),text:text(d.text,3000),...(text(d.delivery||d.emotion,120)?{delivery:text(d.delivery||d.emotion,120)}:{})})),ambience:text(audio.ambience,1500),music:text(audio.music,1500),speakers:validateProduction({speakers:audio.speakers}).speakers,...(audio.voiceStrategy?{voiceStrategy:voiceStrategy(audio)}:{}),...(audio.delivery==='brisk'?{delivery:'brisk'}:{})};
 }
 const regions={
  north:'Authentic native Northern Vietnamese accent (thuần âm điệu Bắc Bộ, phát âm chuẩn thanh điệu tiếng Việt, không lai Tây)',
@@ -26,7 +26,7 @@ function audioPrompt(scene){
  const used=[...new Set([...(a.dialogue||[]).filter(d=>d.text.trim()).map(d=>d.speaker),...(scene.voiceover_vi?.trim()?[a.narrator]:[])])];
  const descriptive=voiceStrategy(a)==='text';
  const assignments=used.map(id=>{const s=a.speakers.find(s=>s.id===id);if(!s)throw new Error('Không tìm thấy hồ sơ giọng: '+id);if(descriptive)return `${id} (${s.name}): ${s.gender}; ${regions[s.region]||regions.south}. ${s.description||'Natural, clear Vietnamese speech.'} Keep this same voice identity throughout the project.`;const name=speakerVoice(s);if(!name)throw new Error('Chưa chọn giọng Flow: '+id);return id+' ('+s.name+') uses [Flow voice: '+name+'].';});
- const lines=a.dialogue.filter(d=>d.text.trim()).map(d=>d.speaker+' says in Vietnamese, exactly: '+JSON.stringify(d.text));
+ const lines=a.dialogue.filter(d=>d.text.trim()).map(d=>d.speaker+' says in Vietnamese'+(d.delivery?` (${d.delivery})`:'')+', exactly: '+JSON.stringify(d.text));
  if(scene.voiceover_vi?.trim()){if(!a.narrator)throw new Error('Missing narrator.');lines.unshift('Off-screen narrator '+a.narrator+' says in Vietnamese, exactly: '+JSON.stringify(scene.voiceover_vi));}
  return sounds+'\n'+assignments.join('\n')+'\n'+(lines.length?lines.join('\n'):'No spoken dialogue or voiceover.')+'\n'+(descriptive?'Use only the voice descriptions above; keep each speaker distinct and consistent.':'Use each assigned voice chip without redesigning its voice or accent.')+' Only the indicated speaker speaks each line. Match lip movements to the exact dialogue; silent characters keep their mouths closed. No extra speech, overlapping voices or subtitles.';
 
@@ -34,6 +34,6 @@ function audioPrompt(scene){
 function resolveSceneVoices(scene,production){
  if(!scene?.audio||!production)return scene;
  const profile=validateProduction(production);
- return {...scene,audio:{...scene.audio,voiceStrategy:profile.direction==='review'?'text':'flow',speakers:scene.audio.speakers.map(s=>{const prodSpeaker=profile.speakers.find(p=>p.id===s.id);const voice=production.speakers?.find(p=>p.id===s.id)?.flowVoice||s.flowVoice||prodSpeaker?.flowVoice;const customVoice=prodSpeaker?.customVoice||s.customVoice;return {...s,...prodSpeaker,...(voice?{flowVoice:voice}:{}),...(customVoice?{customVoice}:{})};})}};
+ return {...scene,audio:{...scene.audio,voiceStrategy:'text',speakers:scene.audio.speakers.map(s=>{const prodSpeaker=profile.speakers.find(p=>p.id===s.id);const voice=production.speakers?.find(p=>p.id===s.id)?.flowVoice||s.flowVoice||prodSpeaker?.flowVoice;const customVoice=prodSpeaker?.customVoice||s.customVoice;return {...s,...prodSpeaker,...(voice?{flowVoice:voice}:{}),...(customVoice?{customVoice}:{})};})}};
 }
 module.exports={validateProduction,validateAudio,audioPrompt,resolveSceneVoices,voiceStrategy};
