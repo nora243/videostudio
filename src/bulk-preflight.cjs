@@ -1,4 +1,4 @@
-const ACCOUNT_SELECTOR=['.header-user-button[role="button"]','button[aria-label="Account information"]','button[aria-label="Thông tin về tài khoản"]','button[aria-label*="Google Account"]','a[aria-label*="Google Account"]','button[aria-label*="Tài khoản Google"]'].map(s=>s+':visible').join(', ');
+const ACCOUNT_SELECTOR=['flow-header-user-icon .header-user-button','.header-user-button','button[aria-label="Account information"]','button[aria-label="Thông tin về tài khoản"]','button[aria-label*="Google Account"]','a[aria-label*="Google Account"]','button[aria-label*="Tài khoản Google"]','a[aria-label*="Tài khoản Google"]'].map(s=>s+':visible').join(', ');
 async function readFreshBulkBalance(page,reader,{attempts=3,wait=ms=>new Promise(r=>setTimeout(r,ms)),report=()=>{}}={}){
  report('Đợi giao diện Flow và tài khoản tải xong');
  try{await page.locator(ACCOUNT_SELECTOR).first().waitFor({state:'visible',timeout:30000});}

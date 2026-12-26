@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "platforms": ["tiktok", "youtube", "facebook"],
+  "profiles": {
+    "tiktok": "hunterhearshort@gmail.com",
+    "youtube": "hoangson.hut@gmail.com",
+    "facebook": "hoangson.hut@gmail.com"
+  },
+  "pacing": {
+    "preset": "natural",
+    "delayBetweenVideosSec": [180, 420],
+    "typingDelayMs": [45, 130],
+    "actionDelayMs": [900, 2600],
+    "reviewBeforePostSec": [4, 10],
+    "longBreakEvery": 4,
+    "longBreakSec": [600, 1200],
+    "activeWindow": {
+      "enabled": false,
+      "start": "08:00",
+      "end": "23:00"
+    }
+  },
+  "tiktokSchedule": {
+    "enabled": true,
+    "maxPerDay": 4,
+    "slots": ["08:00", "12:00", "16:00", "20:00"],
+    "startDate": null
+  },
+  "youtubeSchedule": {
+    "enabled": true,
+    "maxPerDay": 6,
+    "slots": ["08:00", "11:00", "14:00", "17:00", "20:00", "23:00"],
+    "startDate": null
+  },
+  "facebookSchedule": {
+    "enabled": true,
+    "maxPerDay": 6,
+    "slots": ["08:00", "11:00", "14:00", "17:00", "20:00", "23:00"],
+    "startDate": null
+  },
+  "defaults": {
+    "publishMode": "post",
+    "visibility": "public",
+    "allowComment": true,
+    "allowReuse": true,
+    "aiGenerated": true,
+    "discloseContent": false,
+    "waitForChecks": true,
+    "maxChecksWaitSec": 90,
+    "hashtags": ["xuhuong", "haihuoc", "shorts"],
+    "youtube": {
+      "madeForKids": false,
+      "alteredContent": false,
+      "autoAddShortsTag": true,
+      "tags": ["phim ngắn", "hài hước", "shorts"]
+    },
+    "facebook": {
+      "reel": true,
+      "pageName": "Xưởng Gấu Bông",
+      "assetId": "392477331111007"
+    }
+  },
+  "videos": [
+    {
+      "id": "video-01",
+      "videoPath": "E:\\Tools\\ComfyColab\\outputs\\pv_11_doi_dep_to_ong\\pv_11_doi_dep_to_ong_vietsub_full.mp4",
+      "title": "Đôi dép tổ ong huyền thoại",
+      "description": "Ai từng gắn bó với đôi dép tổ ong huyền thoại này điểm danh ngay nhé! Kỷ niệm tuổi thơ khó quên.",
+      "hashtags": ["doideptoong", "tuoitho", "hoainiem"],
+      "platforms": ["tiktok", "youtube", "facebook"],
+      "publishMode": "post",
+      "visibility": "public",
+      "aiGenerated": true,
+      "tiktok": {},
+      "youtube": {
+        "tags": ["đôi dép tổ ong", "tuổi thơ", "hoài niệm"],
+        "madeForKids": false
+      },
+      "facebook": {
+        "reel": true
+      }
+    }
+  ]
+}

@@ -1,5 +1,10 @@
 const{test}=require('node:test'),assert=require('node:assert/strict');
-const{readFreshBulkBalance}=require('../src/bulk-preflight.cjs');
+const{readFreshBulkBalance,ACCOUNT_SELECTOR}=require('../src/bulk-preflight.cjs');
+test('ACCOUNT_SELECTOR matches .header-user-button without role and Vietnamese Google Account link',()=>{
+ const parts=ACCOUNT_SELECTOR.split(',').map(s=>s.trim());
+ assert.ok(parts.includes('.header-user-button:visible'));
+ assert.ok(parts.includes('a[aria-label*="Tài khoản Google"]:visible'));
+});
 test('cold-start preflight waits for a rendered account before reading credit balance',async()=>{
  let ready=false;const page={locator:()=>({first:()=>({waitFor:async()=>{ready=true;}})})};
  assert.equal(await readFreshBulkBalance(page,async()=>{assert.equal(ready,true);return 744;}),744);

@@ -21,6 +21,9 @@ const regions={
 function audioPrompt(scene){
  const a=scene.audio;if(!a)return 'Audio: natural environmental sound only. No spoken dialogue, no voiceover. Narration will be added separately.';
  const sounds=`Environmental sound: ${a.ambience||'none'}. Background music: ${a.music||'none'}.`;
+ if(scene?.silentStory){
+  return `${sounds}\nPure visual storytelling with NO spoken dialogue, NO voiceover, NO singing vocals, and NO talking mouth movements. Rely strictly on natural tactile sound effects (Foley) and expressive background music.`;
+ }
  if(a.mode==='external')return `${sounds}\nNo spoken dialogue or voiceover in this video. Speech is reserved for separate post-production; do not lip-sync.`;
  const speakerVoice=s=>s&&(s.customVoice||s.customVoiceName||s.flowVoice);
  const used=[...new Set([...(a.dialogue||[]).filter(d=>d.text.trim()).map(d=>d.speaker),...(scene.voiceover_vi?.trim()?[a.narrator]:[])])];

@@ -213,8 +213,9 @@ function renderFlowStatus(data){
   $('flow-status').textContent=busy?'Đang xử lý':batch?({running:'Đang chạy',paused:'Tạm dừng',completed:'Hoàn tất',finished:'Đã kết thúc'}[batch.status]||batch.status):data.flowProject?'Đã liên kết Flow':'Tự tạo project khi sản xuất';
   $('flow-project-info').textContent=data.flowProject?`Project riêng của dự án: ${data.flowProject.url}${data.flowProject.warning?' · '+data.flowProject.warning:''}`:'Khi chuẩn bị hoặc tạo video, tool sẽ tự tạo project Flow riêng và lưu liên kết cho dự án này.';
   $('flow-bind').textContent=data.flowProject?'Mở project Flow':'Tạo project Flow cho dự án';
+  if($('flow-reset-project')){$('flow-reset-project').hidden=!data.flowProject;$('flow-reset-project').disabled=busy;}
   $('flow-reference-info').textContent=data.flowReference?`Ảnh chung: ${data.flowReference.name}. Tool sẽ upload/chọn và gắn ảnh này cho từng cảnh.`:'Chưa chọn ảnh tham chiếu. Có thể tạo bằng prompt hoặc chọn cùng một ảnh để tăng nhất quán nhân vật.';
-  for(const id of ['flow-bind','flow-reference','flow-clear-reference','flow-model','flow-resolution','flow-scene'])$(id)&&($(id).disabled=busy);
+  for(const id of ['flow-bind','flow-reset-project','flow-reference','flow-clear-reference','flow-model','flow-resolution','flow-scene'])$(id)&&($(id).disabled=busy);
   for(const id of ['flow-prepare','flow-one','flow-start'])$(id).disabled=busy||!data.storyboard;
   $('flow-pause').disabled=!data.flowBusy;
   for(const id of ['flow-resume','flow-recover','flow-finish'])$(id).disabled=busy||!batch;
@@ -231,6 +232,7 @@ async function flowAction(action){
   finally{flowUiBusy=false;try{renderStatus(await call(window.studio.status()));}catch{}}
 }
 $('flow-bind').addEventListener('click',()=>flowAction(async()=>{await call(window.studio.save(readProject()));return call(window.studio.flowBind());}));
+$('flow-reset-project')?.addEventListener('click',()=>flowAction(async()=>{const data=await call(window.studio.flowResetProject());notify('Đã gỡ liên kết project Flow cũ. Lần chuẩn bị/sản xuất tiếp theo sẽ tạo project Flow mới trên profile hiện tại.');return data;}));
 $('flow-reference').addEventListener('click',()=>flowAction(()=>call(window.studio.flowReference())));
 $('flow-clear-reference').addEventListener('click',()=>flowAction(()=>call(window.studio.flowClearReference({scope:'common'}))));
 async function flowSelection(start=false,one=false){

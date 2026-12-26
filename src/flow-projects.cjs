@@ -12,8 +12,17 @@ const browserDriver={
  async openLinked(browser,url){
   let page=browser.contexts().flatMap(c=>c.pages()).find(p=>{try{return !p.isClosed()&&projectUrl(p.url())===url;}catch{return false;}});
   if(!page){page=await browser.contexts()[0].newPage();await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000});}
-  await page.locator('.ProseMirror[role="textbox"], .page-layout, .preset-card, flow-character-tile').first().waitFor({state:'visible',timeout:30000});
-  if(projectUrl(page.url())!==url)throw Error('Project Flow đã liên kết không truy cập được. Hãy kiểm tra tài khoản đăng nhập; tool giữ nguyên liên kết.');
+  try{
+   await page.locator('.ProseMirror[role="textbox"], .page-layout, .preset-card, flow-character-tile').first().waitFor({state:'visible',timeout:30000});
+  }catch(error){
+   if(!page.isClosed()){
+    let current=null;
+    try{current=projectUrl(page.url());}catch{}
+    if(current!==url)throw Error('Không tìm thấy hoặc không truy cập được project Flow đã liên kết trên tài khoản hiện tại. Hãy chọn "Chuyển sang project Flow mới" hoặc kiểm tra tài khoản đăng nhập.');
+   }
+   throw error;
+  }
+  if(projectUrl(page.url())!==url)throw Error('Project Flow đã liên kết không truy cập được. Hãy kiểm tra tài khoản đăng nhập hoặc chọn "Chuyển sang project Flow mới".');
   await page.bringToFront();return page;
  },
  async home(browser,marker){

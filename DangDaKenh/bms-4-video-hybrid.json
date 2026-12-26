@@ -1,0 +1,284 @@
+{
+  "version": 1,
+  "platforms": [
+    "tiktok",
+    "youtube",
+    "facebook"
+  ],
+  "profiles": {
+    "tiktok": "hunterhearshort@gmail.com",
+    "youtube": "hoangson.hut@gmail.com",
+    "facebook": "hoangson.hut@gmail.com"
+  },
+  "pacing": {
+    "preset": "natural",
+    "delayBetweenVideosSec": [180, 420],
+    "typingDelayMs": [45, 130],
+    "actionDelayMs": [900, 2600],
+    "reviewBeforePostSec": [4, 10],
+    "longBreakEvery": 4,
+    "longBreakSec": [600, 1200],
+    "activeWindow": {
+      "enabled": false,
+      "start": "08:00",
+      "end": "23:00"
+    }
+  },
+  "tiktokSchedule": {
+    "enabled": true,
+    "maxPerDay": 2,
+    "slots": ["12:00", "20:00"],
+    "startDate": null
+  },
+  "youtubeSchedule": {
+    "enabled": true,
+    "maxPerDay": 2,
+    "slots": ["12:00", "20:00"],
+    "startDate": null
+  },
+  "facebookSchedule": {
+    "enabled": true,
+    "maxPerDay": 2,
+    "slots": ["12:00", "20:00"],
+    "startDate": null
+  },
+  "defaults": {
+    "publishMode": "draft",
+    "visibility": "public",
+    "allowComment": true,
+    "allowReuse": true,
+    "aiGenerated": true,
+    "discloseContent": false,
+    "waitForChecks": true,
+    "maxChecksWaitSec": 90,
+    "hashtags": [
+      "BMS",
+      "QuanTriDoanhNghiep",
+      "SMEVietNam",
+      "ChuyenDoiSo"
+    ],
+    "youtube": {
+      "madeForKids": false,
+      "alteredContent": true,
+      "autoAddShortsTag": true,
+      "tags": [
+        "BMS",
+        "phần mềm quản trị doanh nghiệp",
+        "phần mềm ERP cho SME",
+        "chuyển đổi số doanh nghiệp"
+      ]
+    },
+    "facebook": {
+      "reel": true,
+      "pageName": "BMS - Business Management System",
+      "assetId": "THAY_BANG_ASSET_ID_FANPAGE_BMS"
+    }
+  },
+  "videos": [
+    {
+      "id": "bms-01-ai-vs-bms",
+      "videoPath": "e:\\Tools\\VideoStudio\\output\\BMS-Marketing\\final\\flow-ai-vs-bms-scenes.mp4",
+      "title": "Chủ doanh nghiệp tự dùng AI viết phần mềm riêng: Lợi bất cập hại?",
+      "description": "AI tạo demo rất nhanh, nhưng chạy thật lại lệch kho, sai công nợ và 22h lỗi tự sửa! Tập trung tăng doanh thu với BMS chỉ từ 165k/tháng — dùng thử 7 ngày tại bms.im (Zalo: 076 607 7676).",
+      "hashtags": [
+        "AI",
+        "ChuDoanhNghiep",
+        "PhanMemERP",
+        "Startup"
+      ],
+      "tiktok": {
+        "description": "AI giờ giỏi thật, nhưng chủ doanh nghiệp có nên TỰ dùng AI viết phần mềm quản lý riêng? 🤔\n\nTạo demo thì nhanh đấy — nhưng chạy thật lệch kho, sai công nợ, 22h lỗi ai sửa? Chưa kể thiếu phân quyền, thiếu App Mobile, không nối MISA hay tổng đài!\nTập trung tăng doanh thu, đừng tự sửa phần mềm. Chọn BMS chỉ từ 165k/tháng!\n\nAnh chị nghĩ sao về vụ tự code bằng AI? Comment góc nhìn bên dưới 👇\nDùng thử 7 ngày miễn phí tại bms.im · Zalo: 076 607 7676",
+        "hashtags": [
+          "BMS",
+          "AI",
+          "VibeCoding",
+          "ChuDoanhNghiep",
+          "QuanTriDoanhNghiep",
+          "SMEVietNam",
+          "KinhDoanhThucChien"
+        ]
+      },
+      "youtube": {
+        "title": "Chủ doanh nghiệp tự dùng AI viết phần mềm riêng: Lợi bất cập hại?",
+        "description": "AI ngày càng mạnh khiến nhiều chủ doanh nghiệp nghĩ đến việc tự dùng AI tạo phần mềm quản lý riêng. Nhưng giữa bản mẫu (Demo) và vận hành thực tế hằng ngày là khoảng cách rất lớn:\n\n• Dễ lệch tồn kho, sai công nợ khi phát sinh nhiều đơn hàng thực tế\n• 22:00 hệ thống phát sinh lỗi — chính chủ doanh nghiệp phải thức khuya tự xử lý\n• Thiếu phân quyền chặt (RBAC), thiếu App Mobile ổn định, không kết nối sẵn kế toán MISA AMIS, tổng đài OmiCall hay Messenger & TikTok\n\nTập trung tăng doanh thu, đừng tự đi sửa phần mềm! BMS cung cấp sẵn trọn bộ 11+ phân hệ chuẩn hóa cho SME Việt với mã hóa AES-256 và sao lưu tự động — chỉ từ 165.000₫/tháng (đóng theo năm -17%).\n\n👉 Dùng thử miễn phí 7 ngày (không cần thẻ tín dụng): https://bms.im\n👉 Xem Demo trực tiếp: https://demo.bms.im/vi/login\n📞 Hotline / Zalo: 076 607 7676",
+        "tags": [
+          "tự dùng AI làm phần mềm",
+          "chủ doanh nghiệp tự code bằng AI",
+          "nên mua phần mềm ERP hay tự làm",
+          "BMS",
+          "phần mềm quản trị doanh nghiệp SME",
+          "quản lý kho bán hàng",
+          "bảo mật dữ liệu doanh nghiệp"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "description": "Thời đại AI bùng nổ, nhiều chủ doanh nghiệp nghĩ: \"Sao không tự dùng AI tạo phần mềm quản lý riêng cho đỡ tốn tiền?\" 🤔\n\nThực tế rất nhiều anh chị đã thử — và nhận ra 2 mặt \"lợi bất cập hại\" khi chạy thật:\n❌ Tạo bản mẫu thì nhanh, nhưng vận hành thật lại lệch tồn kho, sai công nợ.\n❌ 10 giờ đêm hệ thống lỗi — chính chủ doanh nghiệp phải thức khuya ngồi sửa.\n❌ Thiếu phân quyền chặt & nhật ký thao tác, không có App Mobile ổn định, không kết nối sẵn MISA AMIS, tổng đài OmiCall hay Messenger/TikTok.\n\n👉 Tập trung TĂNG DOANH THU, đừng tự đi sửa phần mềm!\nBMS chuẩn hóa sẵn 11+ phân hệ cho SME Việt, bảo mật AES-256, chỉ từ 165.000₫/tháng.\n\n👉 Dùng thử miễn phí 7 ngày (0₫, không cần thẻ): https://bms.im\n📞 Hotline / Zalo tư vấn 1-1: 076 607 7676",
+        "tags": [
+          "BMS",
+          "AI",
+          "QuanTriDoanhNghiep",
+          "PhanMemERP",
+          "SMEVietNam",
+          "ChuyenDoiSo",
+          "ChuDoanhNghiep"
+        ]
+      }
+    },
+    {
+      "id": "bms-02-cfo-audit",
+      "videoPath": "e:\\Tools\\VideoStudio\\output\\BMS-Marketing\\final\\flow-cfo-scenes.mp4",
+      "title": "Doanh thu tăng nhưng tiền mặt đâu? Cắt 90% phí phần mềm chỉ từ 165k/tháng",
+      "description": "Thay thế 5 phần mềm rời rạc (1.850k/tháng) bằng BMS chỉ từ 165k/tháng cho 10 người dùng — khớp 3 chứng từ, đa kho lô/HSD & kết nối MISA AMIS. Dùng thử 7 ngày tại bms.im.",
+      "hashtags": [
+        "DongTien",
+        "ChongThatThoat",
+        "MISAAmis",
+        "PhanMemERP"
+      ],
+      "tiktok": {
+        "description": "Doanh thu tăng mà tiền mặt trong quỹ đâu mất? 💸 Thử cộng lại tiền 5 phần mềm bán hàng, kho, CRM, chấm công, chatbot: gần 1.850k/tháng mà số liệu vẫn lệch!\n\nBMS gom tất cả chỉ từ 165k/tháng cho 10 nhân sự — tự khớp 3 chứng từ, quản đa kho theo lô/HSD & kết nối MISA AMIS.\nAnh chị chủ DN đang tốn bao nhiêu/tháng tiền phần mềm? 👇\n\nThử 7 ngày miễn phí tại bms.im · Zalo: 076 607 7676",
+        "hashtags": [
+          "BMS",
+          "DongTienDoanhNghiep",
+          "ChuDoanhNghiep",
+          "ChongThatThoat",
+          "SMEVietNam",
+          "TaiChinhDoanhNghiep",
+          "KinhDoanh"
+        ]
+      },
+      "youtube": {
+        "title": "Doanh thu tăng nhưng tiền mặt đâu? Cắt 90% phí phần mềm chỉ từ 165k/tháng",
+        "description": "Doanh thu trên sổ sách vẫn tăng đều nhưng quỹ tiền mặt ngày càng hụt? Coi chừng doanh nghiệp của bạn đang rò rỉ từ thất thoát kho, công nợ quá hạn và chi phí duy trì 4–5 phần mềm rời rạc (bán hàng, kho, CRM, chấm công, chatbot) lên tới gần 1.850.000₫/tháng.\n\nBMS thay thế trọn bộ chỉ từ 165.000₫/tháng (đóng theo năm -17%, cho 10 người dùng):\n• Tự động đối soát khớp 3 chứng từ: Đơn mua hàng (PO) – Nhập kho – Hóa đơn NCC\n• Kiểm soát đa kho theo Lô & Hạn sử dụng (Batch/HSD), cảnh báo định mức tồn kho tối thiểu\n• Theo dõi sổ quỹ tiền mặt, ngân sách & tuổi nợ AR/AP\n• Kết nối trực tiếp kế toán MISA AMIS qua Open API\n\n👉 Dùng thử miễn phí 7 ngày (không cần thẻ tín dụng): https://bms.im\n👉 Xem Demo trực tiếp: https://demo.bms.im/vi/login\n📞 Hotline / Zalo tư vấn: 076 607 7676",
+        "tags": [
+          "doanh thu tăng nhưng không có tiền mặt",
+          "quản trị dòng tiền SME",
+          "chống thất thoát kho",
+          "khớp 3 chứng từ mua hàng",
+          "phần mềm ERP giá rẻ",
+          "BMS",
+          "kết nối MISA AMIS",
+          "quản lý công nợ"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "description": "Doanh thu trên sổ vẫn tăng, nhưng nhìn lại quỹ tiền mặt lại không thấy đâu? 📉\n\nRất nhiều chủ doanh nghiệp đang bị \"rò rỉ tiền ngầm\" từ tồn kho lệch số, công nợ quá hạn và tiền thuê 4–5 phần mềm rời rạc gần 1.850.000₫/tháng mà dữ liệu vẫn không khớp!\n\nVới BMS — thay thế trọn bộ chỉ từ 165.000₫/tháng cho 10 người dùng (tiết kiệm >90%):\n✅ Tự động khớp 3 chứng từ Mua hàng (PO) – Nhập kho – Hóa đơn\n✅ Kiểm soát đa kho theo Lô & Hạn sử dụng (HSD), cảnh báo hàng cận date\n✅ Theo dõi quỹ tiền mặt, ngân sách, tuổi nợ & kết nối thẳng kế toán MISA AMIS\n\n👉 Dùng thử miễn phí 7 ngày (0₫, không cần thẻ): https://bms.im\n👉 Xem Demo thực tế: https://demo.bms.im/vi/login\n📞 Hotline / Zalo: 076 607 7676",
+        "tags": [
+          "BMS",
+          "QuanTriTaiChinh",
+          "DongTien",
+          "ChongThatThoat",
+          "PhanMemERP",
+          "MISAAmis",
+          "QuanLyKho"
+        ]
+      }
+    },
+    {
+      "id": "bms-03-hr-kpi-assets",
+      "videoPath": "e:\\Tools\\VideoStudio\\output\\BMS-Marketing\\final\\flow-hr-assets-scenes.mp4",
+      "title": "Hết cảnh ôm Excel cuối tháng tính công, OT, KPI, lương & quản lý tài sản",
+      "description": "Chấm công khuôn mặt & GPS, duyệt nghỉ phép & tăng ca (OT) 1 chạm trên BMS Mobile, KPI gắn thẳng bảng lương tự động & quản chặt tài sản công ty — từ 165k/tháng tại bms.im.",
+      "hashtags": [
+        "QuanLyNhanSu",
+        "ChamCong",
+        "KPI",
+        "QuanLyTaiSan"
+      ],
+      "tiktok": {
+        "description": "Cuối tháng HR vẫn mất 3 ngày ôm Excel cộng công, tăng ca OT, nghỉ phép, KPI tính lương? 😵‍💫 Lại thêm cảnh thất lạc laptop, tài khoản số khi nhân sự nghỉ việc!\n\nVới BMS: chấm công khuôn mặt + GPS, duyệt phép & OT 1 chạm trên điện thoại, KPI gắn thẳng bảng lương tự động, quản chặt bàn giao & kiểm kê tài sản — chỉ từ 165k/tháng!\n\nCông ty bạn tính lương bằng Excel hay phần mềm rồi? Comment nhé 👇\nDùng thử 7 ngày miễn phí tại bms.im · Zalo: 076 607 7676",
+        "hashtags": [
+          "BMS",
+          "QuanLyNhanSu",
+          "HRVietNam",
+          "ChamCong",
+          "KPI",
+          "TinhLuong",
+          "QuanLyTaiSan",
+          "SMEVietNam"
+        ]
+      },
+      "youtube": {
+        "title": "Hết cảnh ôm Excel cuối tháng tính công, OT, KPI, lương & quản lý tài sản",
+        "description": "Cuối tháng HR và kế toán vẫn phải cộng tay chấm công, tăng ca (OT), nghỉ phép, KPI từ hàng chục file Excel dễ sai sót? Nhân sự nghỉ việc lại khó kiểm soát laptop, thiết bị và tài khoản số đã bàn giao?\n\nBMS số hóa trọn gói bài toán Nhân sự & Tài sản trên cả Web và App BMS Mobile:\n• Chấm công thông minh bằng Khuôn mặt & GPS trên điện thoại (hỗ trợ thêm Import Excel)\n• Gửi & duyệt đơn Nghỉ phép, Tăng ca (OT) 1 chạm; tự động tính ca kíp & ngày lễ\n• Hệ thống KPI minh bạch gắn trực tiếp vào Bảng lương tự động\n• Quản lý Tài sản & Tài khoản số: cấp phát, bàn giao theo từng nhân sự, bảo trì & kiểm kê định kỳ\n\nChỉ từ 165.000₫/tháng (đóng theo năm -17%), dùng thử miễn phí 7 ngày không cần thẻ tín dụng.\n\n👉 Đăng ký dùng thử ngay tại: https://bms.im\n👉 Xem Demo trực tiếp: https://demo.bms.im/vi/login\n📞 Hotline / Zalo: 076 607 7676",
+        "tags": [
+          "phần mềm quản lý nhân sự",
+          "chấm công khuôn mặt GPS",
+          "duyệt nghỉ phép tăng ca online",
+          "KPI gắn bảng lương tự động",
+          "phần mềm tính lương cho SME",
+          "quản lý tài sản công ty",
+          "bàn giao tài sản nhân sự",
+          "BMS"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "description": "Cuối tháng mất 3 ngày ôm Excel cộng tay chấm công, tăng ca (OT), nghỉ phép, KPI để tính lương? 🤯\nChưa kể nhân sự nghỉ việc lại tá hỏa không nhớ ai đang giữ laptop hay tài khoản số công ty?\n\nGiải phóng hoàn toàn áp lực cho HR và chủ doanh nghiệp chỉ trên 1 nền tảng BMS:\n✅ Chấm công Khuôn mặt & GPS ngay trên App BMS Mobile (chống chấm hộ, hỗ trợ cả Import Excel)\n✅ Gửi & duyệt đơn Nghỉ phép, Tăng ca (OT) chỉ 1 chạm trên điện thoại\n✅ Tự tổng hợp ca kíp, ngày lễ & gắn thẳng điểm KPI vào Bảng lương tự động\n✅ Quản chặt Tài sản & Tài khoản số: cấp phát, bàn giao, bảo trì & kiểm kê định kỳ\n\n💡 Chỉ từ 165.000₫/tháng (đóng theo năm -17%) · Khởi tạo 30 giây.\n👉 Dùng thử miễn phí 7 ngày (0₫, không cần thẻ): https://bms.im\n📞 Hotline / Zalo tư vấn 1-1: 076 607 7676",
+        "tags": [
+          "BMS",
+          "QuanLyNhanSu",
+          "ChamCong",
+          "TinhLuong",
+          "KPI",
+          "QuanLyTaiSan",
+          "BMSMobile"
+        ]
+      }
+    },
+    {
+      "id": "bms-04-all-in-one-overview",
+      "videoPath": "e:\\Tools\\VideoStudio\\output\\BMS-Marketing\\final\\flow-scenes.mp4",
+      "title": "Đêm muộn vẫn ôm Excel tính kho & công nợ? Gom tất cả về 1 nền tảng BMS",
+      "description": "Hợp nhất Bán hàng, Đa kho theo Lô/HSD, Khớp 3 chứng từ, MISA AMIS, duyệt đơn 1 chạm trên Mobile & Trợ lý AI BBOT 24/7 chỉ từ 165k/tháng — dùng thử miễn phí 7 ngày tại bms.im.",
+      "hashtags": [
+        "PhanMemQuanLy",
+        "ERP",
+        "CRM",
+        "BBOTAI"
+      ],
+      "tiktok": {
+        "description": "Đêm muộn rồi vẫn ôm hàng chục file Excel đối chiếu kho & công nợ? 😩 Gom trọn Bán hàng, Đa kho theo lô/HSD, MISA AMIS, duyệt đơn 1 chạm trên Mobile & AI BBOT trực Messenger/TikTok 24/7 về 1 nền tảng BMS — chỉ từ 165k/tháng!\n\nDoanh nghiệp bạn đang dùng mấy phần mềm rời rạc? Comment bên dưới nhé 👇\nDùng thử miễn phí 7 ngày tại bms.im (Zalo: 076 607 7676)",
+        "hashtags": [
+          "BMS",
+          "QuanTriDoanhNghiep",
+          "ChuDoanhNghiep",
+          "SMEVietNam",
+          "PhanMemQuanLy",
+          "ChuyenDoiSo",
+          "KinhDoanhThucChien"
+        ]
+      },
+      "youtube": {
+        "title": "Đêm muộn vẫn ôm Excel tính kho & công nợ? Gom tất cả về 1 nền tảng BMS",
+        "description": "Đêm muộn rồi mà vẫn phải đối chiếu tồn kho, công nợ và hàng chục file Excel rời rạc? BMS (Business Management System) giúp doanh nghiệp SME & Startup tại Việt Nam hợp nhất toàn bộ hoạt động kinh doanh trên một nền tảng duy nhất:\n\n• Bán hàng & Công nợ phải thu khép kín từ báo giá đến thu tiền\n• Quản lý Đa kho theo Lô & Hạn sử dụng (Batch/HSD), Serial sản phẩm\n• Mua hàng khớp 3 chứng từ (Đơn mua PO – Nhập kho – Hóa đơn) & kết nối kế toán MISA AMIS\n• Ứng dụng BMS Mobile duyệt đơn 1 chạm, theo dõi báo cáo mọi lúc mọi nơi\n• Trợ lý AI BBOT trực Facebook Messenger & TikTok 24/7, tự nhận diện SĐT đẩy về CRM\n\nChỉ từ 165.000₫/tháng (đóng theo năm -17%), khởi tạo 30 giây, không cần cài đặt hay đội ngũ IT riêng.\n\n👉 Dùng thử miễn phí 7 ngày (không cần thẻ tín dụng): https://bms.im\n👉 Xem Demo trực tiếp: https://demo.bms.im/vi/login\n📞 Hotline / Zalo tư vấn 1-1: 076 607 7676",
+        "tags": [
+          "BMS",
+          "phần mềm quản trị doanh nghiệp",
+          "phần mềm ERP cho SME",
+          "quản lý kho theo lô hạn sử dụng",
+          "phần mềm bán hàng công nợ",
+          "trợ lý AI BBOT",
+          "kết nối MISA AMIS",
+          "quản lý doanh nghiệp all in one"
+        ]
+      },
+      "facebook": {
+        "reel": true,
+        "description": "Đêm muộn rồi mà vẫn loay hoay đối chiếu tồn kho, công nợ và hàng chục file Excel? 😮‍💨\n\nĐừng để công việc giấy tờ rời rạc kìm chân doanh nghiệp của bạn. Hợp nhất toàn bộ quy trình vận hành về 1 nền tảng duy nhất với BMS:\n✅ Bán hàng · Đa kho theo Lô & Hạn sử dụng (HSD) real-time\n✅ Khớp 3 chứng từ (Đơn mua – Nhập kho – Hóa đơn) & kết nối kế toán MISA AMIS\n✅ Duyệt đơn 1 chạm ngay trên BMS Mobile dù đang đi công tác hay ngồi quán cà phê\n✅ Trợ lý AI BBOT trực Facebook Messenger & TikTok 24/7, tự bắt SĐT đẩy thẳng về CRM\n\n💡 Chỉ từ 165.000₫/tháng (đóng theo năm -17%) — Khởi tạo 30 giây, không cần IT.\n👉 Dùng thử miễn phí 7 ngày (không cần thẻ tín dụng): https://bms.im\n👉 Xem Demo trực tiếp: https://demo.bms.im/vi/login\n📞 Hotline / Zalo tư vấn 1-1: 076 607 7676",
+        "tags": [
+          "BMS",
+          "QuanTriDoanhNghiep",
+          "PhanMemQuanLy",
+          "ERP",
+          "CRM",
+          "QuanLyKho",
+          "BBOTAI",
+          "MISAAmis"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "profile": "giadungeur@gmail.com",
+  "businessId": "886644611198277",
+  "adAccountId": "307899379327228",
+  "campaign": {
+    "name": "[BMS] Chuyển đổi Web - Test 4 Video Hybrid (200k)",
+    "objective": "Khách hàng tiềm năng",
+    "dailyBudgetVnd": 200000
+  },
+  "adSet": {
+    "name": "VN 25-54 · Chủ DN & Quản lý SME · 4 Video Hybrid",
+    "conversionLocation": "Trang web",
+    "datasetId": "1081355511645539",
+    "conversionEvent": "Hoàn tất đăng ký",
+    "interestKeywords": [
+      "Doanh nghiệp nhỏ",
+      "Quản trị kinh doanh",
+      "Kế toán",
+      "Phần mềm doanh nghiệp"
+    ]
+  },
+  "defaults": {
+    "websiteUrl": "https://bms.im/vi",
+    "displayLink": "bms.im",
+    "cta": "Đăng ký ngay"
+  },
+  "ads": [
+    {
+      "name": "Ad 1 · AI tự code vs BMS",
+      "videoPath": "../output/BMS-Marketing/final/flow-ai-vs-bms-scenes.mp4",
+      "headline": "Đừng tự sửa phần mềm — Chọn BMS",
+      "description": "Dùng thử 7 ngày (0₫) · Chỉ từ 165k/tháng",
+      "cta": "Đăng ký ngay",
+      "utm": "utm_source=facebook&utm_medium=paid&utm_campaign=bms_test_4video&utm_content=ad1_ai_vs_bms",
+      "primaryText": "Thời đại AI bùng nổ, nhiều chủ doanh nghiệp nghĩ: \"Sao không tự dùng AI tạo phần mềm quản lý riêng cho đỡ tốn tiền?\" 🤔\n\nThực tế khi đưa vào vận hành thật lại gặp 2 mặt \"lợi bất cập hại\":\n❌ Tạo demo thì nhanh, nhưng chạy thật lại lệch tồn kho, sai công nợ khi phát sinh nhiều đơn.\n❌ 22:00 hệ thống lỗi — không có đội kỹ thuật, chính chủ doanh nghiệp phải thức khuya ngồi sửa.\n❌ Thiếu phân quyền chặt & nhật ký thao tác, không có App Mobile ổn định, không kết nối sẵn MISA AMIS hay tổng đài OmiCall.\n\n👉 Tập trung TĂNG DOANH THU, đừng tự đi sửa phần mềm!\nVới BMS, trọn bộ 11+ phân hệ chuẩn hóa sẵn cho SME Việt (Bán hàng · Đa kho · Mua hàng · Tài chính · HR · KPI · Tài sản · AI BBOT), bảo mật AES-256 — chỉ từ 165.000₫/tháng (đóng theo năm -17%).\n\n🚀 Đăng ký dùng thử miễn phí 7 ngày (0₫, không cần thẻ tín dụng) ngay tại bms.im!"
+    },
+    {
+      "name": "Ad 2 · CFO 1.850k -> 165k",
+      "videoPath": "../output/BMS-Marketing/final/flow-cfo-scenes.mp4",
+      "headline": "Thay 5 phần mềm chỉ từ 165k/tháng",
+      "description": "Dùng thử 7 ngày (0₫) · Không cần thẻ",
+      "cta": "Đăng ký ngay",
+      "utm": "utm_source=facebook&utm_medium=paid&utm_campaign=bms_test_4video&utm_content=ad2_cfo_165k",
+      "primaryText": "Doanh thu trên sổ vẫn tăng, nhưng nhìn lại quỹ tiền mặt lại không thấy đâu? 📉\n\nRất nhiều chủ doanh nghiệp đang bị \"rò rỉ tiền ngầm\" từ tồn kho lệch số, công nợ quá hạn và tiền thuê 4–5 phần mềm rời rạc (bán hàng, kho, CRM, chấm công, chatbot...) gần 1.850.000₫/tháng mà dữ liệu vẫn không khớp!\n\nVới BMS — thay thế trọn bộ chỉ từ 165.000₫/tháng cho 10 người dùng (tiết kiệm >90%):\n✅ Tự động khớp 3 chứng từ Mua hàng (PO) – Nhập kho – Hóa đơn, chặn thanh toán nhầm/trùng\n✅ Kiểm soát đa kho theo Lô & Hạn sử dụng (HSD), cảnh báo hàng cận date kịp thời\n✅ Theo dõi quỹ tiền mặt, ngân sách, tuổi nợ & kết nối thẳng kế toán MISA AMIS\n\n🚀 Đăng ký nhận ngay 7 ngày dùng thử miễn phí (0₫, không cần thẻ tín dụng) tại bms.im!"
+    },
+    {
+      "name": "Ad 3 · HR · KPI · Lương · Tài sản",
+      "videoPath": "../output/BMS-Marketing/final/flow-hr-assets-scenes.mp4",
+      "headline": "Tự động Chấm công, KPI, Lương & Tài sản",
+      "description": "Dùng thử 7 ngày (0₫) · Khởi tạo 30 giây",
+      "cta": "Đăng ký ngay",
+      "utm": "utm_source=facebook&utm_medium=paid&utm_campaign=bms_test_4video&utm_content=ad3_hr_kpi_assets",
+      "primaryText": "Cuối tháng mất 3 ngày ôm Excel cộng tay chấm công, tăng ca (OT), nghỉ phép, KPI để tính lương? 🤯\nChưa kể nhân sự nghỉ việc lại tá hỏa không nhớ ai đang giữ laptop hay tài khoản số công ty?\n\nGiải phóng hoàn toàn áp lực cho HR và chủ doanh nghiệp trên 1 nền tảng BMS:\n✅ Chấm công Khuôn mặt & định vị GPS ngay trên App BMS Mobile (chống chấm hộ, hỗ trợ cả Import Excel)\n✅ Nhân viên gửi đơn — quản lý duyệt Nghỉ phép & Tăng ca (OT) 1 chạm trên điện thoại\n✅ Tự động tổng hợp ca kíp, ngày lễ & gắn thẳng điểm KPI vào Bảng lương tự động\n✅ Quản chặt Tài sản & Tài khoản số: cấp phát, bàn giao, nhắc bảo trì & kiểm kê định kỳ\n\n🚀 Dùng thử miễn phí 7 ngày (0₫, không cần thẻ) — Chỉ từ 165.000₫/tháng tại bms.im!"
+    },
+    {
+      "name": "Ad 4 · All-in-One Tổng quan",
+      "videoPath": "../output/BMS-Marketing/final/flow-scenes.mp4",
+      "headline": "1 nền tảng BMS · Bán hàng, Kho & AI",
+      "description": "Dùng thử 7 ngày (0₫) · Chỉ từ 165k/tháng",
+      "cta": "Đăng ký ngay",
+      "utm": "utm_source=facebook&utm_medium=paid&utm_campaign=bms_test_4video&utm_content=ad4_all_in_one",
+      "primaryText": "Đêm muộn rồi mà vẫn loay hoay đối chiếu tồn kho, công nợ và hàng chục file Excel? 😮‍💨\n\nHợp nhất toàn bộ quy trình vận hành doanh nghiệp về 1 nền tảng duy nhất với BMS:\n✅ Bán hàng & Đa kho theo Lô, Hạn sử dụng (HSD) cập nhật theo thời gian thực\n✅ Khớp 3 chứng từ (Đơn mua – Nhập kho – Hóa đơn) & kết nối kế toán MISA AMIS\n✅ Duyệt đơn 1 chạm ngay trên BMS Mobile dù đang đi công tác hay ngồi quán cà phê\n✅ Trợ lý AI BBOT trực Facebook Messenger & TikTok 24/7, tự bắt SĐT đẩy thẳng về CRM\n\n💡 Chỉ từ 165.000₫/tháng (đóng theo năm -17%) — Khởi tạo 30 giây, không cần đội ngũ IT riêng.\n🚀 Đăng ký dùng thử miễn phí 7 ngày (0₫, không cần thẻ tín dụng) ngay tại bms.im!"
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 const {orderedReferences,referencePrompt,compactReferencePrompt,sceneInputs}=require('./references.cjs');
-const {NO_TEXT_PROMPT,NO_TEXT_NEGATIVE,REFERENCE_WARDROBE_PROMPT,PROJECT_HAIR_PROMPT,COMPACT_SHORT_FILM_RULES}=require('./visual-constraints.cjs');
+const {NO_TEXT_PROMPT,NO_TEXT_NEGATIVE,REFERENCE_WARDROBE_PROMPT,PROJECT_HAIR_PROMPT,COMPACT_SHORT_FILM_RULES,COMPACT_PLUSH_SHORT_FILM_RULES,COMPACT_WARTIME_NOSTALGIA_RULES}=require('./visual-constraints.cjs');
 const {reconcileFrames,attachFrames,verifyFrames}=require('./flow-frames.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -39,6 +39,31 @@ function compilePrompt(scene, references=[],frames=null,model=scene?.model) {
   if(frames?.start)visual=visual.replace(/Use the attached five-row cat family (?:character )?reference sheet[\s\S]*?(?:Do not copy the sheet grid, labels or studio background\.|size differences of each character\.)/gi,'Preserve each cat identity, fur markings, eye color, ear features and relative body size from the attached frame images.');
   const framePrompt=frames?.start?'FRAME ANCHORS: The attached start frame is the exact initial composition and pose. '+(frames.end?'The attached end frame is the target final composition and pose. Animate the full causal motion between these frames; do not skip straight to the end pose.':'Animate forward from that start pose following the described action.')+' Use the actual frames for character appearance, scale, setting and lighting. No character reference sheet or ingredient images are attached in Frames mode; do not assume a five-row sheet is present.'+(frames.start.description?.trim()?` Start frame direction: ${frames.start.description.trim()}`:'')+(frames.end?.description?.trim()?` End frame direction: ${frames.end.description.trim()}`:''):'';
   const hasCharRef=references.some(r=>['female_lead','male_lead','character_portrait','character_group'].includes(r.role));
+  const plush=Boolean(scene?.plushRealism);
+  if (plush) {
+    const plushNegatives = ['cartoon', '3D animation', 'CGI', 'Pixar', 'plastic toy', 'talking mouth', 'lip movement', 'human speech', 'text', 'subtitles', 'logos', 'watermarks', 'extra limbs', 'morphing'];
+    const negatives = [...new Set((scene.negative_prompt_en || '').split(/[,;]/).concat(plushNegatives).map(s => s.trim()).filter(Boolean))].join(', ');
+    return [
+      visual,
+      require('./production.cjs').audioPrompt(scene),
+      references.length ? compactReferencePrompt(references, { plushRealism: true }) : '',
+      framePrompt,
+      COMPACT_PLUSH_SHORT_FILM_RULES,
+      `Constraints: ${negatives}`
+    ].filter(Boolean).join('\n\n');
+  }
+  if (scene?.wartimeNostalgia) {
+    const wartimeNegatives = ['modern clothing', 'smartphone', 'modern building', 'plastic chair', 'LED lights', 'modern glasses', 'fast camera movement', 'shaky cam', 'graphic violence', 'blood', 'text', 'subtitles', 'logos', 'watermarks', 'face distortion', 'extra limbs'];
+    const negatives = [...new Set((scene.negative_prompt_en || '').split(/[,;]/).concat(wartimeNegatives).map(s => s.trim()).filter(Boolean))].join(', ');
+    return [
+      visual,
+      require('./production.cjs').audioPrompt(scene),
+      references.length ? compactReferencePrompt(references, { wartimeNostalgia: true }) : '',
+      framePrompt,
+      COMPACT_WARTIME_NOSTALGIA_RULES,
+      `Constraints: ${negatives}`
+    ].filter(Boolean).join('\n\n');
+  }
   const flexible=Boolean(scene?.flexibleAppearance);
   if (flexible) {
     const coreNegatives = ['text', 'subtitles', 'logos', 'watermarks', 'face distortion', 'extra limbs'];

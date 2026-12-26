@@ -64,6 +64,12 @@ body[data-view="shortfilm"] #profiles-section { display: none !important; }
   border-color: #844552;
   color: #f6b9b2;
 }
+.sf-banner[data-state="warning"] {
+  background: #2f2418;
+  border-color: #8a6432;
+  color: #f6d5a3;
+}
+.sf-banner[data-state="warning"] .sf-banner-text span { color: #e8c996; }
 .sf-banner[data-state="completed"] {
   background: #162e26;
   border-color: #2f735a;
@@ -402,6 +408,65 @@ body[data-view="shortfilm"] #profiles-section { display: none !important; }
 }
 .sf-tag.ok { background: #152b23; border-color: #2e7058; color: #95ecc2; }
 .sf-tag.err { background: #362026; border-color: #8a4350; color: #f6b1aa; }
+.sf-tag.warn { background: #332617; border-color: #8a6432; color: #f5cd90; }
+
+.sf-flow-project-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #0f1624;
+  border: 1px solid #26344a;
+  font-size: 11px;
+}
+.sf-flow-project-bar[data-state="mismatch"] {
+  background: #2b2116;
+  border-color: #8a6330;
+}
+.sf-flow-project-bar[data-state="mismatch"] .sf-flow-project-info strong {
+  color: #f7cf92;
+}
+.sf-flow-project-bar[data-state="mismatch"] .sf-flow-project-info span {
+  color: #e4c596;
+}
+.sf-flow-project-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.sf-flow-project-info strong { font-size: 12px; color: #dde7f7; }
+.sf-flow-project-info span { font-size: 11px; color: #96aac6; overflow-wrap: anywhere; }
+.sf-flow-url { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10px !important; opacity: 0.9; }
+.sf-flow-note { font-size: 10px !important; opacity: 0.9; }
+.sf-flow-project-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sf-flow-project-actions button {
+  font-size: 11px;
+  padding: 6px 10px;
+}
+.sf-flow-reset-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #e2cfa9;
+  cursor: pointer;
+  user-select: none;
+}
+.sf-flow-reset-check input {
+  width: auto;
+  margin: 0;
+  accent-color: #d49642;
+}
 
 /* Tab 4: Logs */
 .sf-logs-list {

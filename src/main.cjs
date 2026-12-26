@@ -1,7 +1,7 @@
 const {ProductionPipeline}=require('./production-pipeline.cjs');
 const {pipelineSteps}=require('./pipeline-steps.cjs');
 let pipeline;const operations={};
-let bulk,bulkImport,shortFilms;
+let bulk,bulkImport,shortFilms,publisher,geminiVideoRunner;
 const {ROLES,FRAME_ROLES,references,allOrderedReferences:orderedReferences,assertSceneImageChoice}=require('./references.cjs');
 const {BrowserProfiles}=require('./browser-profiles.cjs');
 const flowCharacters = require('./flow-characters.cjs');
@@ -10,7 +10,7 @@ let profiles;let profileOperation=false,browserOperations=0;const profileSession
 async function invokeOperation(name,fn,args){const tracked=['open','confirm','read-credits','recover-script','retry-script','generate-script','flow-prepare','flow-bind','flow-start','flow-resume','flow-recover','flow-reference','flow-reference-frame','flow-reference-update','flow-clear-reference','upscale-start','flow-characters-check','flow-characters-sync','flow-voices-list','flow-voices-check','flow-voices-create','flow-voices-sync'].includes(name);if(tracked)browserOperations++;try{return await fn(...args);}finally{if(tracked)browserOperations--;}}
 const {PostProduction}=require('./postproduction.cjs');
 let postproduction;
-const { app, BrowserWindow, ipcMain, shell, dialog, protocol, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, protocol, clipboard, nativeImage, nativeTheme } = require('electron');
 const { chromium } = require('playwright-core');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -49,7 +49,7 @@ let preparingFlow=false;
 function getFlow() {
   const filename = require.resolve('./flow.cjs');
   // Browser adapters are stateless; reload fixes on the next action, including normal npm start.
-  for(const module of [filename,require.resolve('./video-identity.cjs'),require.resolve('./reference-identity.cjs')])delete require.cache[module];
+  for(const module of [filename,require.resolve('./flow-credits.cjs'),require.resolve('./video-identity.cjs'),require.resolve('./reference-identity.cjs')])delete require.cache[module];
   const adapter=require(filename);return {...adapter,prepare:(...args)=>{args[4]||=((stage,message)=>activity?.stage(stage,message));return adapter.prepare(...args);}};
 }
 let browser, root, state;
@@ -162,8 +162,8 @@ function syncProfileLink(){
   if(state.flowProject&&(state.flowProject.profileId||'default')!==id){const owner=state.flowProject.profileId||'default';state.flowProfileLinks[owner]={flowProject:state.flowProject,flowProjectCreation:state.flowProjectCreation};const link=state.flowProfileLinks[id]||{};state.flowProject=link.flowProject||null;state.flowProjectCreation=link.flowProjectCreation||null;state.flowPrepared=null;}
 }
 function activateProfile(id){syncProfileLink();profiles.activate(id);browser=profileSessions.get(id)||null;for(const service of Object.keys(pages))delete pages[service];}
-async function ensureProfileProject(){syncProfileLink();const page=await flowProjects.ensure();state.flowProject.profileId=state.activeBrowserProfileId;state.flowProfileLinks[state.activeBrowserProfileId]={flowProject:state.flowProject,flowProjectCreation:state.flowProjectCreation};persist();return page;}
-async function profileFlowPage(){const connection=await connect(),context=connection.contexts()[0];let page=context.pages().find(p=>!p.isClosed()&&isServiceUrl('flow',p.url()));if(!page){page=await context.newPage();await page.goto(urls.flow,{waitUntil:'domcontentloaded',timeout:60000});}pages.flow=page;return page;}
+async function ensureProfileProject(){syncProfileLink();const page=await flowProjects.ensure();state.flowProject.profileId=state.activeBrowserProfileId;state.flowProfileLinks[state.activeBrowserProfileId]={flowProject:state.flowProject,flowProjectCreation:state.flowProjectCreation};if(state.flowBatch&&!state.flowBatch.projectUrl){state.flowBatch.projectUrl=state.flowProject.url;state.flowBatch.profileId=state.activeBrowserProfileId;}persist();return page;}
+async function profileFlowPage(){const connection=await connect(),context=connection.contexts()[0];let page=context.pages().find(p=>!p.isClosed()&&isServiceUrl('flow',p.url()));if(!page){page=await context.newPage();await page.goto(urls.flow,{waitUntil:'domcontentloaded',timeout:60000});await page.locator(require('./bulk-preflight.cjs').ACCOUNT_SELECTOR).first().waitFor({state:'visible',timeout:15000}).catch(()=>{});}pages.flow=page;return page;}
 async function openOwnedFlow(url,profileId='default'){if(state.activeBrowserProfileId!==profileId)activateProfile(profileId);const page=await flowProjects.open(url);pages.flow=page;return page;}
 function makeFlowRunner(){return new FlowRunner({state,persist,root,getAdapter:getFlow,getPage:openOwnedFlow,getSubmissionPage:()=>ensureProfileProject(),recordBalance:(amount,id)=>profiles.balance(amount,id),switchForCredits:async({cost,exclude,report})=>{
   const previous=state.activeBrowserProfileId;
@@ -182,7 +182,7 @@ async function status() {
 function handle(name, fn) {
   operations[name]=fn;
   ipcMain.handle(name, async (_event, ...args) => {
-    const invoke=async()=>{const started=Date.now(),quiet=['status','logs-list','logs-client','post-status','profiles-list','pipeline-status','bulk-status','shortfilm-status'].includes(name);try{if(!quiet)activity?.stage('start',`Bắt đầu: ${name}`);if(profileOperation&&!name.startsWith('profiles-')&&!['status','post-status','logs-list','logs-client','flow-pause','upscale-pause'].includes(name))throw Error('Đang kết nối hoặc chuyển profile. Hãy chờ thao tác hoàn tất.');if(pipeline?.busy&&!['status','pipeline-pause','pipeline-status','pipeline-output','logs-list','logs-client','logs-copy','logs-export','logs-folder','library-list','post-status','post-projects','profiles-list','flow-pause','upscale-pause','folder','bulk-status'].includes(name))throw Error('Quy trình Sản xuất video đang quản lý dự án. Hãy tạm dừng trước khi thao tác riêng.');if(bulk?.busy&&!['status','bulk-status','bulk-pause','bulk-skip','bulk-folder','bulk-logs-export','logs-list','logs-client','logs-copy','logs-export','logs-folder','profiles-list','post-status','pipeline-status','library-list','library-file','library-folder','post-projects','folder'].includes(name))throw Error('Sản xuất hàng loạt đang dùng các profile. Dừng hàng loạt trước khi thao tác riêng.');const data=await invokeOperation(name,fn,args);if(!quiet){const warning=data?.scriptWarning||data?.creditWarning;if(warning)activity.write('warning',warning,{stage:'result',durationMs:Date.now()-started});else activity?.stage('complete',`Hoàn tất: ${name}`,{durationMs:Date.now()-started});}return {ok:true,data};}catch(e){activity?.error(e,{durationMs:Date.now()-started});return {ok:false,error:e.message};}};
+    const invoke=async()=>{const started=Date.now(),quiet=['status','logs-list','logs-client','post-status','profiles-list','pipeline-status','bulk-status','shortfilm-status','publish-status','theme-set','gv-status'].includes(name);try{if(!quiet)activity?.stage('start',`Bắt đầu: ${name}`);if(profileOperation&&!name.startsWith('profiles-')&&!['status','post-status','logs-list','logs-client','flow-pause','upscale-pause','publish-status','theme-set','gv-status'].includes(name))throw Error('Đang kết nối hoặc chuyển profile. Hãy chờ thao tác hoàn tất.');if(pipeline?.busy&&!['status','pipeline-pause','pipeline-status','pipeline-output','logs-list','logs-client','logs-copy','logs-export','logs-folder','library-list','library-play','library-output','library-file','library-folder','post-status','post-projects','profiles-list','flow-pause','upscale-pause','folder','bulk-status','publish-status','theme-set','gv-status'].includes(name))throw Error('Quy trình Sản xuất video đang quản lý dự án. Hãy tạm dừng trước khi thao tác riêng.');if(bulk?.busy&&!['status','bulk-status','bulk-pause','bulk-skip','bulk-folder','bulk-logs-export','logs-list','logs-client','logs-copy','logs-export','logs-folder','profiles-list','post-status','pipeline-status','library-list','library-play','library-output','library-file','library-folder','post-projects','folder','publish-status','theme-set','gv-status'].includes(name))throw Error('Sản xuất hàng loạt đang dùng các profile. Dừng hàng loạt trước khi thao tác riêng.');const data=await invokeOperation(name,fn,args);if(!quiet){const warning=data?.scriptWarning||data?.creditWarning;if(warning)activity.write('warning',warning,{stage:'result',durationMs:Date.now()-started});else activity?.stage('complete',`Hoàn tất: ${name}`,{durationMs:Date.now()-started});}return {ok:true,data};}catch(e){activity?.error(e,{durationMs:Date.now()-started});return {ok:false,error:e.message};}};
     return activity?activity.run({action:name,projectId:state?.activeProjectId,sceneId:Number.isInteger(args[0]?.sceneId)?args[0].sceneId:undefined},invoke):invoke();
   });
 }
@@ -191,6 +191,7 @@ app.whenReady().then(() => {
   activity=new ActivityLog(root,{onEntry:entry=>{for(const win of BrowserWindow.getAllWindows())if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send('activity-entry',entry);}});
   activity.write('info','Khởi động Video Studio',{action:'application',stage:'startup'});
   handle('logs-list',options=>({entries:activity.list({limit:1000,...options}),storageError:activity.storageError||null}));
+  handle('theme-set',theme=>{const next=theme==='light'?'light':'dark';nativeTheme.themeSource=next;for(const w of BrowserWindow.getAllWindows())if(!w.isDestroyed())w.setBackgroundColor(next==='light'?'#f3f5fa':'#0d111b');return {theme:next};});
   handle('logs-client',data=>{activity.write('error',String(data?.message||'Lỗi giao diện').slice(0,10000),{action:'renderer',stage:'unhandled',stack:String(data?.stack||'').slice(0,40000)});return null;});
   handle('logs-folder',async()=>{const error=await shell.openPath(activity.directory);if(error)throw Error(error);return null;});
   handle('logs-copy',async id=>{const entry=activity.list({limit:2000}).find(e=>e.id===id);if(!entry)throw Error('Sự kiện không còn trong bộ nhớ nhật ký. Hãy tải lại.');await clipboard.writeText(JSON.stringify(entry,null,2));return null;});
@@ -201,9 +202,9 @@ app.whenReady().then(() => {
   if(state.flowBatch){state.flowBatch.profileId||='default';for(const job of state.flowBatch.jobs)job.profileId||=state.flowBatch.profileId;}
   library=new VideoLibrary(root);library.bootstrap(state);syncProfileLink();persist();
   const bulkLibrary=new (require('./bulk-library.cjs').BulkLibrarySync)(root,library);
-  const profileIdle=()=>{if(browserOperations||generatingScript||flowRunner?.busy||preparingFlow||upscaler?.busy||readingCredits||profileOperation)throw Error('Hãy chờ hoặc tạm dừng tác vụ hiện tại trước khi thay đổi profile.');};
+  const profileIdle=()=>{if(browserOperations||generatingScript||flowRunner?.busy||preparingFlow||upscaler?.busy||readingCredits||profileOperation||publisher?.busy||geminiVideoRunner?.busy)throw Error('Hãy chờ hoặc tạm dừng tác vụ hiện tại trước khi thay đổi profile.');};
   const profileTask=async fn=>{profileIdle();profileOperation=true;try{return await fn();}finally{profileOperation=false;}};
-  handle('profiles-list',()=>({...profiles.list(),busy:!!(pipeline?.busy||browserOperations||profileOperation||generatingScript||flowRunner?.busy||preparingFlow||upscaler?.busy||readingCredits)}));
+  handle('profiles-list',()=>({...profiles.list(),busy:!!(pipeline?.busy||browserOperations||profileOperation||generatingScript||flowRunner?.busy||preparingFlow||upscaler?.busy||readingCredits||publisher?.busy||geminiVideoRunner?.busy)}));
   handle('profiles-add',data=>profileTask(async()=>{profiles.add(data);return profiles.list();}));
   handle('profiles-update',data=>profileTask(async()=>{profiles.update(data);return profiles.list();}));
   handle('profiles-auto',value=>profileTask(async()=>{profiles.data.autoSwitch=!!value;profiles.save();return profiles.list();}));
@@ -254,7 +255,7 @@ app.whenReady().then(() => {
   handle('post-cancel',async()=>{await postproduction.cancel();return postproduction.job;});
   handle('post-folder',()=>{if(postproduction.job?.outputs.length)shell.showItemInFolder(postproduction.job.outputs[0].file);});
   handle('library-list',async()=>{const warnings=await bulkLibrary.sync(),result=library.list();return {...result,warnings:[...result.warnings,...warnings],activeProjectId:state.activeProjectId,upscaleBusy:Boolean(upscaler?.busy),upscaleQueue:upscaler?.queue||null};});
-  handle('library-output',id=>{const output=library.readProject(id)?.productionPipeline?.output;if(!output?.file||!fs.existsSync(output.file))throw Error('Dự án chưa có thành phẩm hoàn chỉnh.');shell.showItemInFolder(library.safeFile(output.file));});
+  handle('library-output',async id=>{const output=library.readProject(id)?.productionPipeline?.output;if(!output?.file||!fs.existsSync(output.file))throw Error('Dự án chưa có thành phẩm hoàn chỉnh.');const file=library.safeFile(output.file);const error=await shell.openPath(file);if(error)throw new Error(error);return {file};});
   handle('library-update',({id,changes})=>{
     const result=library.update(id,changes);
     if(id===state.activeProjectId&&changes.name!==undefined){state.project.title=changes.name.trim();persist();}
@@ -276,6 +277,7 @@ app.whenReady().then(() => {
     library.update(projectId,{});return{cancelled:false};
   });
   handle('library-file',({projectId,batchId,jobId})=>{shell.showItemInFolder(library.findVersion(projectId,batchId,jobId).file);});
+  handle('library-play',async({projectId,batchId,jobId})=>{const {file}=library.findVersion(projectId,batchId,jobId);const error=await shell.openPath(file);if(error)throw new Error(error);return {file};});
   handle('library-folder',async id=>{
     const project=library.list().projects.find(p=>p.id===id);if(!project)throw new Error('Không tìm thấy dự án.');
     const folder=path.join(root,'projects',id);fs.mkdirSync(folder,{recursive:true});
@@ -362,6 +364,39 @@ app.whenReady().then(() => {
   handle('flow-bind', async () => {
     if (flowRunner.busy||preparingFlow) throw new Error('Flow đang xử lý.');
     preparingFlow=true;try{await ensureProfileProject();}finally{preparingFlow=false;}
+    return status();
+  });
+  handle('flow-reset-project', async () => {
+    if (flowRunner.busy||preparingFlow) throw new Error('Flow đang xử lý.');
+    const activeProfileId = state.activeBrowserProfileId || 'default';
+    state.flowProfileLinks ||= {};
+    delete state.flowProfileLinks[activeProfileId];
+    state.flowProject = null;
+    state.flowProjectCreation = null;
+    state.flowPrepared = null;
+    if (state.flowReference) { delete state.flowReference.assetId; delete state.flowReference.projectUrl; delete state.flowReference.bindings; }
+    for (const r of state.flowReferences || []) { delete r.assetId; delete r.projectUrl; delete r.bindings; }
+    if (state.flowBatch && state.flowBatch.status !== 'completed' && state.flowBatch.status !== 'finished') {
+      const hasDownloaded = state.flowBatch.jobs.some(j => j.status === 'downloaded');
+      if (!hasDownloaded) {
+        state.flowBatch = null;
+      } else {
+        for (const r of state.flowBatch.options?.references || []) { delete r.assetId; delete r.projectUrl; delete r.bindings; }
+        for (const job of state.flowBatch.jobs) {
+          if (['downloaded', 'cancelled'].includes(job.status)) continue;
+          job.status = 'queued';
+          job.retryCount = 0;
+          for (const key of ['submittedAt','generationWaitStartedAt','generatedAt','assetId','baseline','retryPending','reserved','error','lastFlowError','policyBlocked','prompt','cost','referenceId','referenceIds','frameIds','voiceNames','voiceMentions','configuration','projectUrl','profileId','upscale']) delete job[key];
+        }
+        state.flowBatch.projectUrl = null;
+        state.flowBatch.profileId = activeProfileId;
+        delete state.flowBatch.error;
+        state.flowBatch.status = 'paused';
+        state.flowBatch.pauseRequested = false;
+      }
+      if (state.flowBatch) flowRunner.save();
+    }
+    persist();
     return status();
   });
   handle('flow-prepare', async ({ sceneId, options }) => {
@@ -662,7 +697,7 @@ app.whenReady().then(() => {
     if(!page){page=await context.newPage();await page.goto(target,{waitUntil:'domcontentloaded',timeout:60000});}await page.bringToFront();pages.gemini=page;return page;
   }
   pipeline=new ProductionPipeline({state,persist,steps:pipelineSteps({state,root,library,getRunner:()=>flowRunner,ensureFlow:ensureProfileProject,openGemini:openPipelineGemini,generateScript:data=>operations['generate-script'](data),recoverScript:()=>operations['recover-script'](),upscaler,postproduction,persist}),log:(level,message,fields)=>activity.write(level,message,{action:'production-pipeline',...fields})});
-  function pipelineIdle(){if(pipeline.busy||shortFilms?.busy||browserOperations||profileOperation||generatingScript||flowRunner.busy||preparingFlow||upscaler.busy||postproduction.busy)throw Error('Hãy chờ hoặc tạm dừng tác vụ hiện tại trước khi chạy quy trình.');}
+  function pipelineIdle(){if(pipeline.busy||shortFilms?.busy||publisher?.busy||browserOperations||profileOperation||generatingScript||flowRunner.busy||preparingFlow||upscaler.busy||postproduction.busy)throw Error('Hãy chờ hoặc tạm dừng tác vụ hiện tại trước khi chạy quy trình.');}
   handle('pipeline-status',()=>({job:state.productionPipeline||null,busy:pipeline.busy}));
   handle('pipeline-start',data=>{
     pipelineIdle();const project=validateProject(data.project),options=getFlow().validateOptions({...data.options,resolution:data.options?.resolution||'720p',ratio:project.ratio});
@@ -725,11 +760,13 @@ app.whenReady().then(() => {
     if(!bulk.run)throw Error('Chưa có nhật ký hàng loạt.');const choice=await dialog.showSaveDialog({title:'Xuất toàn bộ nhật ký hàng loạt',defaultPath:'bulk-'+bulk.run.id+'.jsonl',filters:[{name:'JSON Lines',extensions:['jsonl']}]});if(choice.canceled||!choice.filePath)return {cancelled:true};fs.copyFileSync(path.join(bulk.run.directory,'events.jsonl'),choice.filePath);return {file:choice.filePath};
   });
   const {ShortFilmRunner}=require('./short-film-runner.cjs');
-  shortFilms=new ShortFilmRunner({root,connect,getActiveProfileId:()=>state.activeBrowserProfileId,getFlow,executable:findBrowser,recordBalance:(amount,id)=>profiles.balance(amount,id),log:(level,message,fields)=>activity.write(level,message,fields)});
+  shortFilms=new ShortFilmRunner({root,connect,getActiveProfileId:()=>state.activeBrowserProfileId,getProfiles:()=>profiles.list().profiles,getFlow,executable:findBrowser,recordBalance:(amount,id)=>profiles.balance(amount,id),log:(level,message,fields)=>activity.write(level,message,fields)});
   handle('shortfilm-status',filmId=>shortFilms.snapshot(filmId));
   handle('shortfilm-create',config=>shortFilms.createFilm(config));
   handle('shortfilm-select',filmId=>shortFilms.selectFilm(filmId));
   handle('shortfilm-generate-bible',data=>{pipelineIdle();return shortFilms.startGenerateBible(data||{});});
+  handle('shortfilm-bible-prompt',data=>shortFilms.getBiblePrompt(data||{}));
+  handle('shortfilm-import-bible',data=>{pipelineIdle();return shortFilms.importBible(data||{});});
   handle('shortfilm-generate-assets',data=>{pipelineIdle();return shortFilms.startGenerateAssets(data||{});});
   handle('shortfilm-update-asset-prompt',data=>shortFilms.updateAssetPrompt(data||{}));
   handle('shortfilm-pick-asset',async data=>{
@@ -743,6 +780,7 @@ app.whenReady().then(() => {
   handle('shortfilm-produce',data=>{pipelineIdle();return shortFilms.startProduceEpisodes(data||{});});
   handle('shortfilm-update-scene',data=>shortFilms.updateEpisodeScene(data||{}));
   handle('shortfilm-recreate-scene',data=>{pipelineIdle();return shortFilms.startRecreateScene(data||{});});
+  handle('shortfilm-switch-flow-project',data=>{pipelineIdle();return shortFilms.switchEpisodeFlowProject(data||{});});
   handle('shortfilm-merge-episodes',data=>{pipelineIdle();return shortFilms.startMergeEpisodes(data||{});});
   handle('shortfilm-pause',()=>shortFilms.pause());
   handle('shortfilm-open-output',async data=>{
@@ -765,7 +803,180 @@ app.whenReady().then(() => {
     const dir=path.join(shortFilms.filmDir(film.id),'outputs');fs.mkdirSync(dir,{recursive:true});
     const error=await shell.openPath(dir);if(error)throw Error(error);return null;
   });
-  app.on('before-quit',()=>{if(bulk?.busy)bulk.pause();if(shortFilms?.busy)shortFilms.pause();});
+  const {PublishRunner}=require('./publish-runner.cjs');
+  const {validatePublishInput,samplePublishInput}=require('./publish-input.cjs');
+  publisher=new PublishRunner({
+    root,
+    connect,
+    getProfiles:()=>profiles.list().profiles,
+    getActiveProfileId:()=>state.activeBrowserProfileId,
+    log:(level,message,fields)=>activity.write(level,message,fields)
+  });
+  async function openPublishStudio({platform='tiktok',profileId=null,loginMode=false}={}){
+    const targetUrl=urls[platform];
+    if(!targetUrl)throw Error('Nền tảng không hợp lệ.');
+    const profile=publisher.resolveProfile(profileId);
+    const directory=profiles.directory(profile.id);
+    fs.mkdirSync(directory,{recursive:true});
+    if(loginMode){
+      const session=profileSessions.get(profile.id);
+      const {portForDirectory,hasBrowserProcessForDirectory}=require('./browser-profile-connection.cjs');
+      const runningPort=portForDirectory(listRunningBrowserCommands(),directory);
+      const hadDebug=Boolean(session?.isConnected()||runningPort);
+      if(session?.isConnected()){
+        try{const cdp=await session.newBrowserCDPSession();await cdp.send('Browser.close').catch(()=>{});await cdp.detach().catch(()=>{});}catch{}
+        await session.close().catch(()=>{});
+        profileSessions.delete(profile.id);
+        if(state.activeBrowserProfileId===profile.id)browser=null;
+      }else if(runningPort){
+        try{const temp=await chromium.connectOverCDP('http://127.0.0.1:'+runningPort,{timeout:2000});try{const cdp=await temp.newBrowserCDPSession();await cdp.send('Browser.close').catch(()=>{});await cdp.detach().catch(()=>{});}finally{await temp.close().catch(()=>{});}}catch{}
+      }
+      if(hadDebug){
+        for(let i=0;i<20;i++){if(!hasBrowserProcessForDirectory(listRunningBrowserCommands(),directory))break;await new Promise(r=>setTimeout(r,250));}
+      }
+      const executable=findBrowser();if(!executable)throw Error('Chưa tìm thấy Chrome hoặc Microsoft Edge.');
+      const child=spawn(executable,[`--user-data-dir=${directory}`,'--no-first-run','--no-default-browser-check',targetUrl],{detached:true,stdio:'ignore'});
+      child.unref();
+      return {opened:true,loginMode:true,profileId:profile.id,profileName:profile.name,url:targetUrl};
+    }
+    const connection=await connect(profile.id),context=connection.contexts()[0];
+    if(!context)throw Error('Trình duyệt chưa có phiên làm việc.');
+    let page=context.pages().find(p=>!p.isClosed()&&isServiceUrl(platform,p.url()));
+    if(!page){page=await context.newPage();await page.goto(targetUrl,{waitUntil:'domcontentloaded',timeout:60000});}
+    await page.bringToFront();
+    return {opened:true,loginMode:false,profileId:profile.id,profileName:profile.name,url:page.url()};
+  }
+  handle('publish-status',()=>publisher.snapshot());
+  handle('publish-sample',async(data={})=>{
+    const platforms=Array.isArray(data?.platforms)&&data.platforms.length?data.platforms:['tiktok','youtube','facebook'];
+    const profilesMap={
+      tiktok:publisher.resolveProfile(data?.profileMap?.tiktok||'hunterhearshort@gmail.com')?.name||'hunterhearshort@gmail.com',
+      youtube:publisher.resolveProfile(data?.profileMap?.youtube||'hoangson.hut@gmail.com')?.name||'hoangson.hut@gmail.com',
+      facebook:publisher.resolveProfile(data?.profileMap?.facebook||'hoangson.hut@gmail.com')?.name||'hoangson.hut@gmail.com'
+    };
+    const choice=await dialog.showSaveDialog({
+      title:'Lưu file JSON mẫu đăng đa kênh (TikTok + YouTube + Facebook)',
+      defaultPath:'multi-channel-publish-sample.json',
+      filters:[{name:'JSON',extensions:['json']}]
+    });
+    if(choice.canceled||!choice.filePath)return {cancelled:true};
+    fs.writeFileSync(choice.filePath,JSON.stringify(samplePublishInput({platforms,profiles:profilesMap}),null,2),'utf8');
+    return {cancelled:false,file:choice.filePath};
+  });
+  handle('publish-import',async()=>{
+    if(publisher.busy)throw Error('Hãy tạm dừng hàng đợi đăng bài trước khi nhập file khác.');
+    const choice=await dialog.showOpenDialog({
+      title:'Chọn file JSON danh sách video cần đăng',
+      properties:['openFile'],
+      filters:[{name:'JSON UTF-8',extensions:['json']}]
+    });
+    if(choice.canceled||!choice.filePaths[0])return {cancelled:true};
+    const file=choice.filePaths[0];
+    if(fs.statSync(file).size>10*1024*1024)throw Error('File JSON vượt quá 10 MB.');
+    const raw=JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));
+    const plan=validatePublishInput(raw,{baseDirectory:path.dirname(file)});
+    const snapshot=publisher.setPendingPlan(plan,{file});
+    return {cancelled:false,file,plan,snapshot};
+  });
+  handle('publish-open-studio',data=>openPublishStudio(data||{}));
+  handle('publish-check-session',data=>publisher.checkSession(data||{}));
+  handle('publish-start',data=>publisher.start(data||{}));
+  handle('publish-resume',data=>publisher.resume(data||{}));
+  handle('publish-pause',()=>publisher.pause());
+  handle('publish-skip-wait',platform=>publisher.skipWait(platform||null));
+  handle('publish-skip',itemId=>publisher.skip(itemId));
+  handle('publish-retry',itemId=>publisher.retry(itemId));
+  handle('publish-cancel',()=>publisher.cancel());
+  handle('publish-clear',()=>publisher.clear());
+  handle('publish-open-file',filePath=>{
+    if(!filePath||!fs.existsSync(filePath))throw Error('Không tìm thấy file video trên máy.');
+    shell.showItemInFolder(filePath);return null;
+  });
+  handle('publish-logs-export',async()=>{
+    if(!publisher.run?.directory)throw Error('Chưa có nhật ký đăng bài.');
+    const src=path.join(publisher.run.directory,'events.jsonl');
+    if(!fs.existsSync(src))throw Error('Chưa có file nhật ký để xuất.');
+    const choice=await dialog.showSaveDialog({
+      title:'Xuất nhật ký đăng đa kênh',
+      defaultPath:`publish-${publisher.run.id}.jsonl`,
+      filters:[{name:'JSON Lines',extensions:['jsonl']}]
+    });
+    if(choice.canceled||!choice.filePath)return {cancelled:true};
+    fs.copyFileSync(src,choice.filePath);
+    return {cancelled:false,file:choice.filePath};
+  });
+  const {GeminiVideoRunner}=require('./gemini-video-runner.cjs');
+  const {scanScriptsDirectory,parseScriptFile}=require('./gemini-script-parser.cjs');
+  const {getGeminiDesktopStatus,openGeminiDesktop}=require('./gemini-desktop-uia.cjs');
+  geminiVideoRunner=new GeminiVideoRunner({
+    root,
+    connect,
+    getProfiles:()=>profiles.list().profiles,
+    executable:findBrowser,
+    log:(level,message,fields)=>activity.write(level,message,{action:'gemini-video',...fields})
+  });
+  const gvSnapshot=()=>({...geminiVideoRunner.snapshot(),profiles:profiles.list().profiles});
+  handle('gv-status',()=>gvSnapshot());
+  handle('gv-desktop-status',()=>getGeminiDesktopStatus());
+  handle('gv-open-desktop',()=>openGeminiDesktop());
+  handle('gv-desktop-accounts-sync',async data=>{await geminiVideoRunner.syncDesktopAccounts(data||{});return gvSnapshot();});
+  handle('gv-desktop-account-toggle',data=>{geminiVideoRunner.updateDesktopAccount(data?.email,{enabled:data?.enabled});return gvSnapshot();});
+  handle('gv-desktop-account-switch',async data=>{await geminiVideoRunner.switchDesktopAccountNow(data?.email,{readUsage:data?.readUsage!==false});return gvSnapshot();});
+  handle('gv-scan-scripts',data=>scanScriptsDirectory(data?.scriptsDir||geminiVideoRunner.config.scriptsDir,data?.outputsDir||geminiVideoRunner.config.outputsDir));
+  handle('gv-load-script',data=>parseScriptFile(data?.scriptPath,data?.outputsDir||geminiVideoRunner.config.outputsDir));
+  handle('gv-pick-dir',async data=>{
+    const defaultPath=data?.defaultPath&&fs.existsSync(data.defaultPath)?data.defaultPath:undefined;
+    const choice=await dialog.showOpenDialog({title:data?.title||'Chọn thư mục',defaultPath,properties:['openDirectory','createDirectory']});
+    if(choice.canceled||!choice.filePaths[0])return {cancelled:true};
+    return {cancelled:false,dir:choice.filePaths[0]};
+  });
+  handle('gv-pick-script',async()=>{
+    const defaultPath=fs.existsSync(geminiVideoRunner.config.scriptsDir)?geminiVideoRunner.config.scriptsDir:undefined;
+    const choice=await dialog.showOpenDialog({title:'Chọn file kịch bản JSON',defaultPath,properties:['openFile','multiSelections'],filters:[{name:'Kịch bản JSON',extensions:['json']}]});
+    if(choice.canceled||!choice.filePaths.length)return {cancelled:true,files:[]};
+    return {cancelled:false,files:choice.filePaths};
+  });
+  handle('gv-config',patch=>{geminiVideoRunner.updateConfig(patch||{});return gvSnapshot();});
+  handle('gv-enqueue',data=>{const res=geminiVideoRunner.enqueue(data||{});return {...res,profiles:profiles.list().profiles};});
+  handle('gv-start',data=>{geminiVideoRunner.start(data?.profileIds);return gvSnapshot();});
+  handle('gv-pause',()=>{geminiVideoRunner.pause();return gvSnapshot();});
+  handle('gv-retry',data=>{geminiVideoRunner.retry(data?.taskId);return gvSnapshot();});
+  handle('gv-update-prompt',data=>{geminiVideoRunner.updateTaskPrompt(data?.taskId,data?.prompt);return gvSnapshot();});
+  handle('gv-skip',taskId=>{geminiVideoRunner.skip(taskId);return gvSnapshot();});
+  handle('gv-remove',taskId=>{geminiVideoRunner.remove(taskId);return gvSnapshot();});
+  handle('gv-clear',mode=>{geminiVideoRunner.clear(mode);return gvSnapshot();});
+  handle('gv-open-gemini',async data=>{
+    const profile=profiles.get(data?.profileId);
+    const connection=await connect(profile.id),context=connection.contexts()[0];
+    if(!context)throw Error('Trình duyệt chưa có phiên làm việc.');
+    const targetUrl=data?.url&&isServiceUrl('gemini',data.url)?data.url:urls.gemini;
+    let page=context.pages().find(p=>!p.isClosed()&&p.url()===targetUrl);
+    if(!page){
+      page=await context.newPage();
+      await page.goto(targetUrl,{waitUntil:'domcontentloaded',timeout:60000});
+    }
+    await page.bringToFront();
+    return {opened:true,profileId:profile.id,profileName:profile.name,url:page.url()};
+  });
+  handle('gv-open-output',async data=>{
+    const mode=data?.mode||'folder';
+    const target=data?.target||'';
+    if(!target)throw Error('Chưa có đường dẫn đích.');
+    if(mode==='reveal'){
+      if(!fs.existsSync(target))throw Error('Không tìm thấy file video trên máy.');
+      shell.showItemInFolder(target);
+      return {ok:true};
+    }
+    if(mode==='folder'){
+      if(!fs.existsSync(target))fs.mkdirSync(target,{recursive:true});
+    }else if(!fs.existsSync(target)){
+      throw Error('Không tìm thấy file video trên máy.');
+    }
+    const err=await shell.openPath(target);
+    if(err)throw Error(err);
+    return {ok:true};
+  });
+  app.on('before-quit',()=>{if(bulk?.busy)bulk.pause();if(shortFilms?.busy)shortFilms.pause();if(publisher?.busy)publisher.pause();if(geminiVideoRunner?.busy)geminiVideoRunner.pause();});
   const win = new BrowserWindow({ width: 1370, height: 940, minWidth: 1050, minHeight: 760, backgroundColor: '#0d111b', title: 'Video Studio', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   win.webContents.on('render-process-gone',(_event,details)=>activity.write('error',`Giao diện dừng: ${details.reason}`,{action:'application',stage:'renderer-exit',exitCode:details.exitCode}));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -773,15 +984,16 @@ app.whenReady().then(() => {
   win.loadFile(path.join(__dirname, 'index.html'));
   if (devMode) {
     win.setTitle('Video Studio · DEV');
-    let reloadTimer;
+    let reloadTimer, needsRelaunch = false;
     const watcher = fs.watch(__dirname, (_event, filename) => {
       if (!filename) return;
       filename = String(filename);
       // Browser automation modules are re-required on the next action.
       if (['flow-credits.cjs', 'gemini.cjs', 'flow.cjs'].includes(filename)) return;
+      if (['main.cjs', 'preload.cjs', 'service-urls.cjs', 'storyboard.cjs','flow-runner.cjs','mp4.cjs','library.cjs','flow-projects.cjs','upscale-runner.cjs','media-quality.cjs','activity-log.cjs','reference-identity.cjs','production.cjs','script-edit.cjs','browser-profiles.cjs','postproduction.cjs','references.cjs','flow-frames.cjs','frame-capture.cjs','visual-constraints.cjs','production-pipeline.cjs','pipeline-steps.cjs','short-film.cjs','short-film-runner.cjs','gemini-image.cjs','image-watermark.cjs','publish-input.cjs','human-pacing.cjs','tiktok-schedule.cjs','tiktok-publisher.cjs','youtube-publisher.cjs','facebook-publisher.cjs','publish-runner.cjs','gemini-script-parser.cjs','video-watermark.cjs','gemini-video.cjs','gemini-video-runner.cjs','gemini-desktop-uia.cjs','gemini-desktop-uia.ps1','gemini-desktop-accounts.cjs'].includes(filename)) needsRelaunch = true;
       clearTimeout(reloadTimer);
       reloadTimer = setTimeout(() => {
-        if (['main.cjs', 'preload.cjs', 'service-urls.cjs', 'storyboard.cjs','flow-runner.cjs','mp4.cjs','library.cjs','flow-projects.cjs','upscale-runner.cjs','media-quality.cjs','activity-log.cjs','reference-identity.cjs','production.cjs','script-edit.cjs','browser-profiles.cjs','postproduction.cjs','references.cjs','flow-frames.cjs','frame-capture.cjs','visual-constraints.cjs','production-pipeline.cjs','pipeline-steps.cjs','short-film.cjs','short-film-runner.cjs','gemini-image.cjs','image-watermark.cjs'].includes(filename)) {
+        if (needsRelaunch) {
           app.relaunch(); app.exit(0);
         } else if (/\.(html|css|js)$/.test(filename) && !win.isDestroyed()) win.webContents.reload();
       }, 600);

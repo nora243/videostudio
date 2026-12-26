@@ -53,6 +53,7 @@
         <span id="sf-banner-msg">Bấm "AI tổng hợp chủ đề hot & Lên kịch bản phim" để bắt đầu.</span>
       </div>
       <div class="sf-banner-actions">
+        <button id="sf-switch-flow-btn" hidden>⇄ Chuyển sang project Flow mới</button>
         <button id="sf-recreate-scene-btn" hidden>↻ Tạo lại cảnh lỗi</button>
         <button id="sf-retry-btn" class="secondary" hidden>↻ Thử lại bước lỗi</button>
         <button id="sf-pause-btn" class="secondary" hidden>Tạm dừng</button>
@@ -82,6 +83,8 @@
                   <option value="Phim tâm lý kịch tính, ánh sáng tương phản điện ảnh">Tâm lý kịch tính</option>
                   <option value="Hài tình huống gần gũi, màu sắc tươi sáng">Hài tình huống</option>
                   <option value="Hoạt hình 3D điện ảnh sắc nét">Hoạt hình 3D điện ảnh</option>
+                  <option value="Gấu bông thật không lời thoại — ảnh thật chất liệu vải bông mềm mịn, kể chuyện bằng hành động">Gấu bông thật không thoại (Xưởng gấu bông)</option>
+                  <option value="Hoài niệm thời kháng chiến (chống Pháp / chống Mỹ) — phim chân thực màu phim xưa ấm áp, góc máy tĩnh đơn giản, giàu biểu cảm và lời thoại sâu sắc">Hoài niệm kháng chiến chống Pháp / chống Mỹ (thế hệ xưa)</option>
                 </select>
               </label>
               <div class="sf-form-row">
@@ -95,7 +98,9 @@
                     <option value="auto" selected>AI tự quyết định (&gt; 1 phút)</option>
                     <option value="72">Gợi ý ~72 giây</option>
                     <option value="96">Gợi ý ~96 giây</option>
-                    <option value="120">Gợi ý ~120 giây</option>
+                    <option value="120">Gợi ý ~120 giây (2 phút)</option>
+                    <option value="150">Gợi ý ~150 giây (2,5 phút)</option>
+                    <option value="180">Gợi ý ~180 giây (3 phút)</option>
                   </select>
                 </label>
               </div>
@@ -106,6 +111,7 @@
                 </select>
               </label>
               <button id="sf-generate-bible-btn">✦ AI tổng hợp chủ đề hot &amp; Lên kịch bản phim</button>
+              <button id="sf-toggle-import-bible-btn" class="secondary">Nhập JSON kịch bản thủ công</button>
             </div>
           </div>
 
@@ -163,8 +169,12 @@
   let selectedMergeFilmId = null;
   let selectedMergeIds = new Set();
   let mergeCustomTitle = '';
+  let bibleImportFilmId = null;
+  let bibleImportOpen = false;
+  let bibleImportDraft = '';
   let importPanelEpisodeId = null;
   let importDraftText = '';
+  let resetDownloadedByEp = new Map();
   let polling = false;
   let working = false;
   let lastRenderSig = '';
@@ -243,6 +253,29 @@
     return null;
   }
 
+  function formatProfileLabel(info) {
+    if (!info) return 'Profile hiện tại';
+    const name = info.name || info.profileName || info.id || 'Profile';
+    const email = info.email || info.profileEmail || '';
+    if (email && email !== name) return `${name} (${email})`;
+    return name;
+  }
+
+  function findMismatchedEpisodes(film) {
+    return (film?.episodes || []).filter(ep => ep.flowProfileMismatch);
+  }
+
+  const PLUSH_SILENT_STYLE = 'Gấu bông thật không lời thoại — ảnh thật chất liệu vải bông mềm mịn, kể chuyện bằng hành động';
+  const WARTIME_NOSTALGIA_STYLE = 'Hoài niệm thời kháng chiến (chống Pháp / chống Mỹ) — phim chân thực màu phim xưa ấm áp, góc máy tĩnh đơn giản, giàu biểu cảm và lời thoại sâu sắc';
+  const isPlushSilent = film => {
+    const raw = String(film?.config?.style || film?.style || '').trim();
+    return raw === PLUSH_SILENT_STYLE || /gấu bông.*(?:thật|không.*thoại)|plush.*silent/i.test(raw);
+  };
+  const isWartimeNostalgia = film => {
+    const raw = String(film?.config?.style || film?.style || '').trim();
+    return raw === WARTIME_NOSTALGIA_STYLE || /kháng chiến|chống pháp|chống m[ĩỹ]|hoài niệm.*chiến tranh|wartime.*nostalgia/i.test(raw);
+  };
+
   function buildSampleEpisodeJson(film, ep) {
     if (ep.storyboard?.scenes?.length) {
       return JSON.stringify({
@@ -277,6 +310,64 @@
     }
     const charId = film.characters?.[0]?.id || 'char_1';
     const setId = film.settings?.[0]?.id || 'setting_1';
+    if (isPlushSilent(film)) {
+      const sampleScenes = Array.from({ length: 12 }, (_, i) => ({
+        id: i + 1,
+        beat: i === 0 ? 'hook' : i < 6 ? 'escalation' : i < 9 ? 'turn' : i < 11 ? 'climax' : 'cliffhanger',
+        duration_seconds: 12,
+        shotType: '50mm Eye-Level Medium Shot',
+        cameraMove: 'Gentle handheld glide at plush toy eye level',
+        characterIds: [charId],
+        settingId: setId,
+        outfitHairNote: ep.outfitNotesVi || 'Giữ nguyên chất liệu vải bông thật và phụ kiện của gấu bông.',
+        description_vi: `Diễn biến hành động không lời thoại cảnh ${i + 1} của ${ep.title}`,
+        voiceover_vi: '',
+        video_prompt_en: '9:16 vertical live-action real-world cinema shot at plush toy eye level inside the cozy workshop, natural warm lighting, real physical handmade stuffed teddy bear with visible fabric fur fibers and stitched seams acting silently through clear physical gestures. Tactile weight and soft cotton compression, no CGI, no cartoon.',
+        negative_prompt_en: 'cartoon, 3D animation, Pixar, CGI, plastic toy, human face, talking mouth, lip movement, extra limbs, morphing, identity swap, text, subtitles, logos, watermarks',
+        audio: {
+          mode: 'native',
+          narrator: '',
+          dialogue: [],
+          ambience: 'Soft plush fabric rustling, subtle wooden workbench Foley.',
+          music: 'Warm gentle acoustic guitar and piano melody, strictly instrumental, no vocals.'
+        }
+      }));
+      return JSON.stringify({
+        title: ep.title,
+        summary: ep.summaryVi,
+        scenes: sampleScenes
+      }, null, 2);
+    }
+    if (isWartimeNostalgia(film)) {
+      const sampleScenes = Array.from({ length: 12 }, (_, i) => ({
+        id: i + 1,
+        beat: i === 0 ? 'hook' : i < 6 ? 'escalation' : i < 9 ? 'turn' : i < 11 ? 'climax' : 'cliffhanger',
+        duration_seconds: 12,
+        shotType: '50mm Static Medium Close-Up',
+        cameraMove: 'Locked-off static tripod shot, zero camera movement',
+        characterIds: [charId],
+        settingId: setId,
+        outfitHairNote: ep.outfitNotesVi || 'Trang phục và kiểu tóc mộc mạc chuẩn thời kháng chiến 1945–1975.',
+        description_vi: `Cảnh ${i + 1}: Góc máy tĩnh tập trung biểu cảm và lời thoại sâu lắng thời kháng chiến cho ${ep.title}`,
+        voiceover_vi: '',
+        video_prompt_en: '9:16 vertical authentic 1960s Vietnam wartime drama, locked-off static tripod 50mm medium close-up, warm nostalgic 35mm film grain. Simple calm staging with minimal hand motion so facial expression and Vietnamese speech remain clear and natural, period-accurate attire and setting with zero modern objects.',
+        negative_prompt_en: 'modern clothing, smartphone, plastic chair, LED lights, modern building, fast camera movement, shaky cam, graphic violence, blood, identity swap, face distortion, extra limbs, text, subtitles, logos, watermarks',
+        audio: {
+          mode: 'native',
+          narrator: '',
+          dialogue: [
+            { speaker: charId, delivery: 'warm, slow, deeply emotional nostalgic tone', text: `Lời thoại chậm rãi, sâu lắng cảnh ${i + 1} của nhân vật.` }
+          ],
+          ambience: 'Quiet Vietnamese countryside dusk, gentle bamboo breeze.',
+          music: 'Gentle nostalgic solo acoustic guitar and soft bamboo flute underscore, quiet behind dialogue.'
+        }
+      }));
+      return JSON.stringify({
+        title: ep.title,
+        summary: ep.summaryVi,
+        scenes: sampleScenes
+      }, null, 2);
+    }
     const sampleScenes = Array.from({ length: 6 }, (_, i) => ({
       id: i + 1,
       beat: i === 0 ? 'hook' : i < 3 ? 'escalation' : i === 3 ? 'turn' : i === 4 ? 'climax' : 'cliffhanger',
@@ -307,13 +398,313 @@
     }, null, 2);
   }
 
-  function renderBible(film) {
+  function buildSampleBibleJson(film, formConfig) {
+    if (film?.episodes?.length && film?.characters?.length && film?.settings?.length) {
+      return JSON.stringify({
+        trendAnalysis: film.trendAnalysis || '',
+        title: film.title || '',
+        genre: film.genre || '',
+        style: film.style || formConfig?.style || '',
+        logline: film.logline || '',
+        fullStoryArc: film.fullStoryArc || '',
+        characters: film.characters.map(c => ({
+          id: c.id,
+          name: c.name,
+          role: c.role,
+          gender: c.gender,
+          region: c.region,
+          voiceDescription: c.voiceDescription,
+          flowVoice: c.flowVoice,
+          faceIdentityEn: c.faceIdentityEn,
+          defaultOutfitEn: c.defaultOutfitEn,
+          imagePromptEn: c.imagePromptEn
+        })),
+        settings: film.settings.map(s => ({
+          id: s.id,
+          name: s.name,
+          descriptionVi: s.descriptionVi,
+          settingDescriptionEn: s.settingDescriptionEn,
+          lightingMoodEn: s.lightingMoodEn,
+          imagePromptEn: s.imagePromptEn
+        })),
+        episodes: film.episodes.map(ep => ({
+          episodeNumber: ep.episodeNumber,
+          title: ep.title,
+          summaryVi: ep.summaryVi,
+          cliffhangerVi: ep.cliffhangerVi || '',
+          ...(ep.targetDurationSeconds ? { targetDurationSeconds: ep.targetDurationSeconds } : {}),
+          ...(ep.estimatedScenes ? { estimatedScenes: ep.estimatedScenes } : {}),
+          characterIds: ep.characterIds || [],
+          settingIds: ep.settingIds || [],
+          outfitNotesVi: ep.outfitNotesVi || ''
+        }))
+      }, null, 2);
+    }
+    const style = formConfig?.style || 'Điện ảnh hiện đại, ánh sáng tự nhiên, quay dọc 9:16 sắc nét';
+    const plushSilent = isPlushSilent({ config: { style } });
+    const wartimeNostalgia = !plushSilent && isWartimeNostalgia({ config: { style } });
+    const targetSec = formConfig?.targetDurationSeconds && formConfig.targetDurationSeconds !== 'auto'
+      ? Number(formConfig.targetDurationSeconds)
+      : (plushSilent || wartimeNostalgia ? 150 : 90);
+    if (plushSilent) {
+      return JSON.stringify({
+        trendAnalysis: 'Phim ngắn gấu bông thật không lời thoại giúp người xem kết nối cảm xúc và yêu thích sản phẩm của Xưởng gấu bông.',
+        title: 'Chuyện Nhỏ Ở Xưởng Gấu Bông',
+        genre: 'Phim ngắn gấu bông thật · Kể chuyện không thoại',
+        style,
+        logline: 'Hai chú gấu bông mới hoàn thiện giúp nhau tìm lại chiếc nơ bị thất lạc trước giờ đóng hộp.',
+        fullStoryArc: 'Mở đầu trên bàn thợ xưởng may, gặp sự cố rơi ruy băng, hai chú gấu cùng phối hợp tìm lại và kết thúc ấm áp.',
+        characters: [
+          {
+            id: 'gau_nau',
+            name: 'Gấu Nâu Mập',
+            role: 'Nhân vật chính',
+            gender: 'other',
+            region: 'south',
+            voiceDescription: 'Không lời thoại — diễn tả hoàn toàn qua hành động và biểu cảm gấu bông thật.',
+            flowVoice: 'Orus',
+            faceIdentityEn: '45cm real physical handmade brown sherpa plush teddy bear, cream stitched muzzle, glossy dark button eyes, hand-stitched thread nose, visible stitching seams, small checkered cotton ribbon bow',
+            defaultOutfitEn: 'small checkered cotton ribbon bow',
+            imagePromptEn: 'Photorealistic 1:1 full-body studio photograph of ONE real physical handmade 45cm brown sherpa plush teddy bear standing upright, visible fabric fur and stitching seams, clean neutral background, NOT 3D animation, NOT CGI, NOT cartoon, no text, no watermark'
+          }
+        ],
+        settings: [
+          {
+            id: 'xuong_gau_bong',
+            name: 'Bàn thợ Xưởng gấu bông',
+            descriptionVi: 'Bàn gỗ ấm áp với giỏ bông gòn trắng, cuộn vải và cuộn ruy băng',
+            settingDescriptionEn: 'Cozy real-world handmade plush workshop wooden table, woven basket of fluffy white cotton stuffing, ribbon spools, fabric rolls, warm golden sunlight',
+            lightingMoodEn: 'Warm natural afternoon sunlight',
+            imagePromptEn: 'Photorealistic 9:16 vertical real-world photograph of an empty cozy handmade plush workshop table, cotton basket, ribbon spools, warm afternoon sunlight, no characters, no people, no text, no watermark'
+          }
+        ],
+        episodes: [
+          {
+            episodeNumber: 1,
+            title: 'Tập 1: Chiếc nơ bị thất lạc',
+            summaryVi: 'Gấu Nâu phát hiện chiếc nơ của bạn bị rơi dưới giỏ bông gòn và vụng về trèo lên lấy lại.',
+            cliffhangerVi: 'Ngay khi đeo lại chiếc nơ, một chiếc hộp quà bất ngờ mở nắp phía sau bàn.',
+            targetDurationSeconds: targetSec,
+            estimatedScenes: Math.max(12, Math.ceil(targetSec / 10)),
+            characterIds: ['gau_nau'],
+            settingIds: ['xuong_gau_bong'],
+            outfitNotesVi: 'Giữ nguyên chất liệu vải bông thật và nơ vải cổ.'
+          }
+        ]
+      }, null, 2);
+    }
+    if (wartimeNostalgia) {
+      return JSON.stringify({
+        trendAnalysis: 'Câu chuyện hoài niệm thời kháng chiến với góc máy tĩnh đơn giản, lời thoại mộc mạc sâu sắc dễ chạm cảm xúc thế hệ cũ.',
+        title: 'Bức Thư Dưới Ánh Đèn Dầu',
+        genre: 'Phim ngắn hoài niệm thời kháng chiến',
+        style,
+        logline: 'Giữa những năm tháng kháng chiến, lá thư tay dưới ánh đèn dầu giữ trọn tình mẹ con và niềm tin ngày sum họp.',
+        fullStoryArc: 'Mở đầu ở hiên nhà tranh hậu phương, người mẹ dặn dò con trước ngày lên đường; qua những tháng ngày chờ tin, câu chuyện khép lại bằng ký ức ấm áp tình người.',
+        characters: [
+          {
+            id: 'me_hoa',
+            name: 'Mẹ Hoa',
+            role: 'Người mẹ hậu phương',
+            gender: 'female',
+            region: 'north',
+            voiceDescription: 'Giọng nữ trung niên miền Bắc, ấm áp, chậm rãi, dễ nghe',
+            flowVoice: 'Aoede',
+            faceIdentityEn: '52-year-old 1960s rural Vietnamese mother, natural weathered warm skin, gentle dark eyes, zero modern makeup',
+            defaultOutfitEn: 'worn dark brown Vietnamese ba ba cotton shirt',
+            imagePromptEn: 'Photorealistic 1:1 medium three-quarter character portrait from head to waist of a 52-year-old 1960s rural Vietnamese mother, natural weathered skin, low tied hair, zero modern makeup, wearing a worn dark brown Vietnamese ba ba cotton shirt, warm vintage 35mm daylight, neutral background, no text, no watermark'
+          }
+        ],
+        settings: [
+          {
+            id: 'hien_nha_tranh',
+            name: 'Hiên nhà tranh ánh đèn dầu',
+            descriptionVi: 'Hiên nhà tranh vách đất thời kháng chiến với chõng tre và ngọn đèn dầu',
+            settingDescriptionEn: 'Authentic 1960s rural Vietnamese thatched-roof clay house veranda with bamboo bed, wooden table, ceramic teapot and kerosene oil lamp, zero modern objects',
+            lightingMoodEn: 'Warm nostalgic golden kerosene lamp glow at dusk',
+            imagePromptEn: 'Photorealistic 9:16 vertical cinematic establishing shot of an empty 1960s rural Vietnamese thatched-roof house veranda with kerosene oil lamp, warm vintage 35mm tones, zero modern objects, no people, no text, no watermark'
+          }
+        ],
+        episodes: [
+          {
+            episodeNumber: 1,
+            title: 'Tập 1: Đêm trước ngày lên đường',
+            summaryVi: 'Dưới ánh đèn dầu, mẹ Hoa khâu lại chiếc áo cũ và dặn dò con trai trước sáng mai hành quân.',
+            cliffhangerVi: 'Người con cất chiếc khăn rằn vào đáy ba lô trước lúc bình minh.',
+            targetDurationSeconds: targetSec,
+            estimatedScenes: Math.max(10, Math.ceil(targetSec / 12)),
+            characterIds: ['me_hoa'],
+            settingIds: ['hien_nha_tranh'],
+            outfitNotesVi: 'Áo bà ba nâu sờn vai, tóc búi thấp giản dị chuẩn thời kỳ.'
+          }
+        ]
+      }, null, 2);
+    }
+    return JSON.stringify({
+      trendAnalysis: 'Phân tích ngắn lý do chủ đề này thu hút người xem 9:16.',
+      title: 'Tên Series Phim Ngắn Mới',
+      genre: 'Tâm lý xã hội / Drama',
+      style,
+      logline: 'Tóm tắt 1-2 câu gây tò mò cho người xem.',
+      fullStoryArc: 'Tóm tắt trọn vẹn diễn biến từ mở đầu, cao trào tới cái kết.',
+      characters: [
+        {
+          id: 'linh',
+          name: 'Linh',
+          role: 'Nữ chính',
+          gender: 'female',
+          region: 'south',
+          voiceDescription: 'Giọng nữ trẻ 25 tuổi, ấm áp, tự nhiên',
+          flowVoice: 'Aoede',
+          faceIdentityEn: '25-year-old Vietnamese woman, oval face, dark brown eyes, natural eyebrows, light warm skin',
+          defaultOutfitEn: 'beige blazer over white blouse',
+          imagePromptEn: 'Photorealistic 1:1 tight head-and-neck close-up headshot from the neck up of a 25-year-old Vietnamese woman, cropped at base of neck, no clothing, soft natural daylight, neutral studio background, no text, no watermark'
+        }
+      ],
+      settings: [
+        {
+          id: 'quan_ca_phe',
+          name: 'Quán cà phê góc phố',
+          descriptionVi: 'Quán cà phê ấm cúng với bàn gỗ và cửa kính lớn',
+          settingDescriptionEn: 'Cozy modern Vietnamese cafe interior with wooden tables and large glass windows',
+          lightingMoodEn: 'Warm late afternoon sunlight',
+          imagePromptEn: 'Photorealistic 9:16 vertical cinematic establishing shot of an empty cozy Vietnamese cafe interior, warm sunlight, no people, no text, no watermark'
+        }
+      ],
+      episodes: [
+        {
+          episodeNumber: 1,
+          title: 'Tập 1: Mở đầu bất ngờ',
+          summaryVi: 'Tóm tắt diễn biến tập 1.',
+          cliffhangerVi: 'Điểm móc cuối tập.',
+          targetDurationSeconds: targetSec,
+          estimatedScenes: Math.max(6, Math.ceil(targetSec / 10)),
+          characterIds: ['linh'],
+          settingIds: ['quan_ca_phe'],
+          outfitNotesVi: 'Linh mặc blazer màu be.'
+        }
+      ]
+    }, null, 2);
+  }
+
+  function renderBible(film, busy = false) {
     const host = $('sf-bible-output');
+    const currentFilmId = film?.id || null;
+    if (bibleImportFilmId !== currentFilmId) {
+      bibleImportFilmId = currentFilmId;
+      bibleImportOpen = false;
+      bibleImportDraft = '';
+    }
+
+    host.replaceChildren();
+
+    if (bibleImportOpen) {
+      const importBox = el('div', null, 'sf-json-import-box');
+      importBox.style.marginTop = '0';
+      importBox.style.marginBottom = '14px';
+      importBox.append(
+        el('h4', 'Nhập kịch bản tổng thể JSON thủ công'),
+        el('p', 'Dán JSON kịch bản tổng thể (hoặc khối ```json ... ```) gồm title, characters, settings và episodes (> 1 phút/tập).', 'sf-toolbar-note')
+      );
+      if (film?.episodes?.length || film?.characters?.some(c => c.asset?.status === 'ready')) {
+        importBox.append(el('div', 'Lưu ý: Áp dụng kịch bản tổng thể JSON mới sẽ thay thế danh sách nhân vật, bối cảnh và các tập phim hiện tại của dự án này.', 'sf-json-warn'));
+      }
+
+      const jsonTextarea = el('textarea', null, 'sf-json-textarea');
+      jsonTextarea.placeholder = 'Dán JSON kịch bản tổng thể vào đây: { "title": "...", "characters": [...], "settings": [...], "episodes": [...] }';
+      jsonTextarea.value = bibleImportDraft;
+      jsonTextarea.disabled = busy;
+      jsonTextarea.oninput = () => { bibleImportDraft = jsonTextarea.value; };
+
+      const toolsRow = el('div', null, 'sf-json-import-tools');
+      const copyPromptBtn = el('button', 'Sao chép prompt lên kịch bản', 'secondary');
+      copyPromptBtn.disabled = busy;
+      copyPromptBtn.onclick = async () => {
+        try {
+          const res = await api(window.studio.shortfilmBiblePrompt({
+            filmId: film?.id || null,
+            config: readFormConfig()
+          }));
+          await navigator.clipboard.writeText(res.prompt || '');
+          notify('Đã sao chép prompt lên kịch bản tổng thể. Hãy dán vào AI rồi lấy JSON dán lại vào đây.');
+        } catch (error) {
+          notify(error.message);
+        }
+      };
+
+      const hasExistingBible = Boolean(film?.episodes?.length && film?.characters?.length && film?.settings?.length);
+      const insertSampleBtn = el('button', hasExistingBible ? 'Chèn JSON hiện tại' : 'Chèn JSON mẫu', 'secondary');
+      insertSampleBtn.disabled = busy;
+      insertSampleBtn.onclick = () => {
+        bibleImportDraft = buildSampleBibleJson(film, readFormConfig());
+        jsonTextarea.value = bibleImportDraft;
+      };
+
+      const fileInput = document.createElement('input');
+      fileInput.type = 'file';
+      fileInput.accept = '.json,application/json';
+      fileInput.hidden = true;
+      fileInput.onchange = async () => {
+        const file = fileInput.files?.[0];
+        if (!file) return;
+        try {
+          bibleImportDraft = await file.text();
+          jsonTextarea.value = bibleImportDraft;
+          notify(`Đã nạp file ${file.name}. Bấm "Áp dụng JSON kịch bản tổng thể" để lưu.`);
+        } catch (error) {
+          notify(error.message);
+        } finally {
+          fileInput.value = '';
+        }
+      };
+
+      const pickFileBtn = el('button', 'Chọn file .json', 'secondary');
+      pickFileBtn.disabled = busy;
+      pickFileBtn.onclick = () => fileInput.click();
+
+      toolsRow.append(copyPromptBtn, insertSampleBtn, pickFileBtn, fileInput);
+      importBox.append(toolsRow, jsonTextarea);
+
+      const footerActions = el('div', null, 'sf-scene-actions');
+      const applyBtn = el('button', '✓ Áp dụng JSON kịch bản tổng thể');
+      applyBtn.disabled = busy;
+      applyBtn.onclick = async () => {
+        if (!jsonTextarea.value.trim()) {
+          notify('Hãy dán nội dung JSON hoặc chọn file .json trước khi áp dụng.');
+          return;
+        }
+        await runAction(async () => {
+          const r = await window.studio.shortfilmImportBible({
+            filmId: film?.id || null,
+            config: readFormConfig(),
+            raw: jsonTextarea.value
+          });
+          if (r.ok) {
+            bibleImportOpen = false;
+            bibleImportDraft = '';
+          }
+          return r;
+        }, 'Đã áp dụng kịch bản tổng thể JSON.');
+      };
+
+      const closeImportBtn = el('button', 'Đóng', 'quiet-button');
+      closeImportBtn.disabled = busy;
+      closeImportBtn.onclick = () => {
+        bibleImportOpen = false;
+        render(true);
+      };
+
+      footerActions.append(applyBtn, closeImportBtn);
+      importBox.append(footerActions);
+      host.append(importBox);
+    }
+
     if (!film || !film.episodes?.length) {
-      host.innerHTML = '<div class="sf-empty">Chưa có kịch bản tổng thể. Bấm <strong>AI tổng hợp chủ đề hot &amp; Lên kịch bản phim</strong> để Gemini đề xuất chủ đề, viết trọn cốt truyện và chia tập (&gt; 1 phút/tập).</div>';
+      const empty = el('div', null, 'sf-empty');
+      empty.innerHTML = 'Chưa có kịch bản tổng thể. Bấm <strong>AI tổng hợp chủ đề hot &amp; Lên kịch bản phim</strong> hoặc <strong>Nhập JSON kịch bản thủ công</strong> để bắt đầu.';
+      host.append(empty);
       return;
     }
-    host.replaceChildren();
     if (film.trendAnalysis) {
       const trend = el('div', null, 'sf-trend-box');
       trend.append(el('strong', 'PHÂN TÍCH CHỦ ĐỀ HOT (AI TỔNG HỢP)'), el('div', film.trendAnalysis));
@@ -372,10 +763,16 @@
       card.append(preview);
 
       const info = el('div', null, 'sf-asset-info');
+      const plushSilent = isPlushSilent(film);
+      const wartimeNostalgia = !plushSilent && isWartimeNostalgia(film);
       info.append(
         el('strong', `${item.name} (${item.id})`),
         el('p', kind === 'character'
-          ? `${item.role || ''} · Giọng: ${item.voiceDescription || 'Tự nhiên'} · Khuôn mặt: ${item.faceIdentityEn || ''}`
+          ? (plushSilent
+            ? `${item.role || ''} · Không lời thoại · Tạo hình gấu bông: ${item.faceIdentityEn || ''}`
+            : wartimeNostalgia
+              ? `${item.role || ''} · Giọng: ${item.voiceDescription || 'Tự nhiên'} · Trang phục cố định: ${item.defaultOutfitEn || ''} · Khuôn mặt: ${item.faceIdentityEn || ''}`
+              : `${item.role || ''} · Giọng: ${item.voiceDescription || 'Tự nhiên'} · Khuôn mặt: ${item.faceIdentityEn || ''}`)
           : `${item.descriptionVi || item.settingDescriptionEn || ''}`)
       );
 
@@ -431,13 +828,33 @@
 
   function renderAssets(film, busy) {
     const host = $('sf-assets-content');
+    const noteEl = $('sf-pane-assets')?.querySelector('.sf-toolbar-note');
+    const plushSilent = isPlushSilent(film);
+    const wartimeNostalgia = !plushSilent && isWartimeNostalgia(film);
+    if (noteEl) {
+      noteEl.innerHTML = plushSilent
+        ? 'Ảnh được tạo trực tiếp trên trình duyệt <strong>Gemini</strong> và tự động <strong>xóa watermark</strong>. Ảnh gấu bông thật chụp <strong>nguyên thân chất liệu vải bông</strong> trên nền sạch để giữ nhất quán kích thước, màu lông và đường may qua mọi cảnh.'
+        : wartimeNostalgia
+          ? 'Ảnh được tạo trực tiếp trên trình duyệt <strong>Gemini</strong> và tự động <strong>xóa watermark</strong>. Ảnh nhân vật tạo <strong>cả khuôn mặt lẫn trang phục chuẩn thời kháng chiến 1945–1975</strong> (không đồ vật/trang điểm hiện đại) để Flow giữ đồng nhất trang phục xuyên suốt tập phim.'
+          : 'Ảnh được tạo trực tiếp trên trình duyệt <strong>Gemini</strong> và tự động <strong>xóa watermark</strong>. Ảnh nhân vật chỉ chụp khuôn mặt từ cổ trở lên (không kèm trang phục) để giữ nhất quán mặt mà không làm sai đồ theo từng cảnh.';
+    }
     $('sf-generate-all-assets').disabled = busy || !film || (!film.characters?.length && !film.settings?.length);
     if (!film || (!film.characters?.length && !film.settings?.length)) {
       host.innerHTML = '<div class="sf-empty">Chưa có danh sách nhân vật và bối cảnh. Hãy hoàn tất bước <strong>1. Chủ đề &amp; Kịch bản phim</strong> trước.</div>';
       return;
     }
     host.replaceChildren(
-      renderAssetGroup(film, 'character', 'Nhân vật (chỉ khuôn mặt từ cổ trở lên · không kèm trang phục)', film.characters || [], busy),
+      renderAssetGroup(
+        film,
+        'character',
+        plushSilent
+          ? 'Nhân vật gấu bông thật (ảnh nguyên thân vải bông thật)'
+          : wartimeNostalgia
+            ? 'Nhân vật thời kháng chiến (ảnh kèm trang phục chuẩn thời kỳ · giữ đồng nhất xuyên suốt tập)'
+            : 'Nhân vật (chỉ khuôn mặt từ cổ trở lên · không kèm trang phục)',
+        film.characters || [],
+        busy
+      ),
       renderAssetGroup(film, 'setting', 'Bối cảnh chính (không gian tham chiếu)', film.settings || [], busy)
     );
   }
@@ -460,6 +877,7 @@
       mergeCustomTitle = '';
       importPanelEpisodeId = null;
       importDraftText = '';
+      resetDownloadedByEp.clear();
     }
     const completedEps = film.episodes.filter(e => e.status === 'completed' && e.output?.file);
     const completedSet = new Set(completedEps.map(e => e.id));
@@ -554,9 +972,14 @@
       const btn = el('button', null, 'sf-ep-item' + (ep.id === selectedEpisodeId ? ' selected' : ''));
       btn.dataset.status = ep.status || 'pending';
       const top = el('div', null, 'sf-ep-item-top');
+      const statusWrap = el('div', null, 'sf-scene-tags');
+      if (ep.flowProfileMismatch) {
+        statusWrap.append(el('span', 'Khác profile', 'sf-tag warn'));
+      }
+      statusWrap.append(el('span', STATE_TEXT[ep.status] || ep.status, 'sf-tag' + (ep.status === 'completed' ? ' ok' : ep.status === 'error' ? ' err' : '')));
       top.append(
         el('strong', `Tập ${ep.episodeNumber}: ${ep.title}`),
-        el('span', STATE_TEXT[ep.status] || ep.status, 'sf-tag' + (ep.status === 'completed' ? ' ok' : ep.status === 'error' ? ' err' : ''))
+        statusWrap
       );
       const durText = ep.storyboard
         ? `${ep.storyboard.scenes.length} cảnh · ${ep.storyboard.totalDurationSeconds}s`
@@ -637,6 +1060,115 @@
       stepsOl.append(li);
     }
     detail.append(stepsOl);
+
+    const activeProfileLabel = formatProfileLabel(state?.activeProfile);
+    const mismatchedAll = findMismatchedEpisodes(film);
+    const hasLinkedFlow = Boolean(ep.flowProject?.url || ep.flowProject?.pendingCreation);
+    const showSwitchControls = ep.status !== 'completed' && (ep.flowProfileMismatch || hasLinkedFlow || (ep.status === 'error' && ['videos', 'upscale'].includes(ep.stage)));
+
+    if (ep.status !== 'completed') {
+      const flowBar = el('div', null, 'sf-flow-project-bar');
+      flowBar.dataset.state = ep.flowProfileMismatch ? 'mismatch' : (hasLinkedFlow ? 'linked' : 'fresh');
+
+      const flowInfo = el('div', null, 'sf-flow-project-info');
+      if (ep.flowProfileMismatch) {
+        const oldLabel = formatProfileLabel(ep.flowProject);
+        flowInfo.append(
+          el('strong', '⚠ Project Flow đang gắn thuộc profile cũ'),
+          el('span', `Profile cũ: ${oldLabel} → Profile hiện tại: ${activeProfileLabel}`)
+        );
+        if (ep.flowProject?.url) {
+          const urlSpan = el('span', `Project cũ: ${ep.flowProject.url}`, 'sf-flow-url');
+          urlSpan.title = ep.flowProject.url;
+          flowInfo.append(urlSpan);
+        }
+        if (ep.downloadedScenesCount > 0) {
+          flowInfo.append(el(
+            'span',
+            `Đã tải ${ep.downloadedScenesCount} cảnh.${ep.has720OnlyDownloaded ? ' Lưu ý: cảnh 720p tạo ở profile cũ chỉ tải 1080p được trên profile cũ; nếu không dùng lại profile cũ, hãy chọn "Tạo lại cả cảnh đã tải".' : ''}`,
+            'sf-flow-note'
+          ));
+        }
+      } else if (hasLinkedFlow) {
+        const boundLabel = formatProfileLabel(ep.flowProject);
+        flowInfo.append(
+          el('strong', 'Project Flow đang liên kết'),
+          el('span', `Profile: ${boundLabel}${ep.flowProject?.url ? ` · ${ep.flowProject.url}` : ' · đang khởi tạo'}`)
+        );
+      } else {
+        flowInfo.append(
+          el('strong', `Profile đang dùng: ${activeProfileLabel}`),
+          el('span', 'Sẽ tự động tạo project Flow mới trên profile này khi bắt đầu tạo cảnh.')
+        );
+      }
+      flowBar.append(flowInfo);
+
+      if (showSwitchControls) {
+        const flowActions = el('div', null, 'sf-flow-project-actions');
+        const epResetChecked = Boolean(resetDownloadedByEp.get(ep.id));
+        if (ep.downloadedScenesCount > 0) {
+          const resetLabel = el('label', null, 'sf-flow-reset-check');
+          const resetChk = el('input');
+          resetChk.type = 'checkbox';
+          resetChk.checked = epResetChecked;
+          resetChk.disabled = busy;
+          resetChk.onchange = () => {
+            resetDownloadedByEp.set(ep.id, resetChk.checked);
+            render(true);
+          };
+          resetLabel.append(resetChk, document.createTextNode(`Tạo lại cả ${ep.downloadedScenesCount} cảnh đã tải`));
+          flowActions.append(resetLabel);
+        }
+
+        if (ep.flowProfileMismatch) {
+          const switchAndRunBtn = el('button', '⇄ Chuyển sang project Flow mới & sản xuất tiếp');
+          switchAndRunBtn.disabled = busy;
+          switchAndRunBtn.onclick = () => runAction(() => window.studio.shortfilmSwitchFlowProject({
+            filmId: film.id,
+            episodeId: ep.id,
+            resetDownloaded: Boolean(resetDownloadedByEp.get(ep.id)),
+            startProduce: true
+          }), `Đã chuyển Tập ${ep.episodeNumber} sang project Flow mới trên profile ${activeProfileLabel}.`);
+
+          const switchOnlyBtn = el('button', 'Chỉ đổi project mới', 'secondary');
+          switchOnlyBtn.disabled = busy;
+          switchOnlyBtn.onclick = () => runAction(() => window.studio.shortfilmSwitchFlowProject({
+            filmId: film.id,
+            episodeId: ep.id,
+            resetDownloaded: Boolean(resetDownloadedByEp.get(ep.id)),
+            startProduce: false
+          }), `Đã gỡ liên kết project cũ cho Tập ${ep.episodeNumber}. Lần chạy tiếp theo sẽ tạo project mới trên ${activeProfileLabel}.`);
+
+          flowActions.append(switchAndRunBtn, switchOnlyBtn);
+        } else {
+          const switchBtn = el('button', '⇄ Chuyển sang project Flow mới', 'secondary');
+          switchBtn.disabled = busy;
+          switchBtn.onclick = () => runAction(() => window.studio.shortfilmSwitchFlowProject({
+            filmId: film.id,
+            episodeId: ep.id,
+            resetDownloaded: Boolean(resetDownloadedByEp.get(ep.id)),
+            startProduce: false
+          }), `Đã gỡ liên kết project Flow cũ của Tập ${ep.episodeNumber}. Lần chạy tiếp theo sẽ tạo project mới trên ${activeProfileLabel}.`);
+          flowActions.append(switchBtn);
+        }
+
+        if (mismatchedAll.length > 1) {
+          const switchAllBtn = el('button', `Chuyển tất cả (${mismatchedAll.length} tập)`, 'quiet-button');
+          switchAllBtn.disabled = busy;
+          switchAllBtn.onclick = () => runAction(() => window.studio.shortfilmSwitchFlowProject({
+            filmId: film.id,
+            episodeId: null,
+            resetDownloaded: false,
+            startProduce: false
+          }), `Đã chuyển ${mismatchedAll.length} tập chưa hoàn tất sang project Flow mới trên ${activeProfileLabel}.`);
+          flowActions.append(switchAllBtn);
+        }
+
+        flowBar.append(flowActions);
+      }
+
+      detail.append(flowBar);
+    }
 
     if (importPanelEpisodeId === ep.id) {
       const importBox = el('div', null, 'sf-json-import-box');
@@ -899,12 +1431,15 @@
       busy: state.busy,
       pause: state.pauseRequested,
       task: state.activeTask,
+      activeProfile: state.activeProfile,
       activeId: state.activeId,
       films: state.films,
       film: state.film,
       tab: activeTab,
       ep: selectedEpisodeId,
+      bibleImportOpen,
       mergeIds: [...selectedMergeIds],
+      resetFlags: [...resetDownloadedByEp.entries()],
       logFilter: $('sf-log-filter')?.value
     });
     if (!force && sig === lastRenderSig) return;
@@ -932,25 +1467,56 @@
     $('sf-new-film').disabled = busy;
     $('sf-open-outputs').disabled = !film;
     $('sf-generate-bible-btn').disabled = busy;
+    $('sf-toggle-import-bible-btn').disabled = busy;
 
     // Global pill & banner
     const pill = $('sf-global-pill');
     pill.textContent = busy ? (state.activeTask?.label || 'Đang xử lý…') : (STATE_TEXT[film?.status] || 'Sẵn sàng');
 
     const banner = $('sf-banner');
-    const bState = busy ? 'running' : (film?.status === 'error' ? 'error' : film?.status === 'completed' ? 'completed' : 'ready');
+    const mismatchedEps = !busy ? findMismatchedEpisodes(film) : [];
+    const erroredFlowEp = !busy && film?.status === 'error'
+      ? (film.episodes || []).find(e => e.status === 'error' && (e.flowProfileMismatch || e.flowProject || ['videos', 'upscale'].includes(e.stage)))
+      : null;
+    const bState = busy ? 'running'
+      : (film?.status === 'error' ? 'error'
+      : mismatchedEps.length ? 'warning'
+      : film?.status === 'completed' ? 'completed' : 'ready');
     banner.dataset.state = bState;
     $('sf-banner-title').textContent = busy
       ? `${state.activeTask?.label || 'Đang chạy'}${state.activeTask?.detail ? ` · ${state.activeTask.detail}` : ''}`
       : film?.status === 'error' ? 'Quy trình tạm dừng do có lỗi'
+      : mismatchedEps.length ? 'Phát hiện đã chuyển sang profile mới'
       : film?.status === 'completed' ? `Đã hoàn tất toàn bộ ${film.episodes.length} tập phim 1080p!`
       : film ? `Dự án: ${film.title}` : 'Sẵn sàng sản xuất phim ngắn 9:16';
     const actionable = !busy && film?.status === 'error' ? findActionableSceneError(film) : null;
+    const activeProfileText = formatProfileLabel(state?.activeProfile);
     $('sf-banner-msg').textContent = busy
       ? (state.pauseRequested ? 'Đang chờ thao tác hiện tại hoàn tất để tạm dừng…' : 'Đang tự động xử lý trên trình duyệt profile đang chọn.')
+      : mismatchedEps.length && film?.status !== 'error'
+      ? `${mismatchedEps.length === 1 ? `Tập ${mismatchedEps[0].episodeNumber}` : `${mismatchedEps.length} tập`} đang gắn project Flow của profile cũ, khác với profile hiện tại (${activeProfileText}). Bấm "Chuyển sang project Flow mới" để tạo project mới trên profile này.`
       : actionable?.sceneProgress?.policyBlocked
       ? `Cảnh ${actionable.sceneProgress.sceneId} (Tập ${actionable.episode.episodeNumber}) bị Flow từ chối do chính sách nội dung (tín dụng đã/sẽ được Flow hoàn lại). Hãy chỉnh nhẹ prompt hoặc lời thoại ở cảnh đó rồi bấm "Tạo lại cảnh này".`
       : film?.error || (film?.episodes?.length ? 'Theo dõi tiến trình, tạo ảnh tham chiếu và sản xuất từng tập hoặc toàn bộ series.' : 'Bấm "AI tổng hợp chủ đề hot & Lên kịch bản phim" để bắt đầu.');
+
+    const switchFlowBtn = $('sf-switch-flow-btn');
+    const switchTargetEp = mismatchedEps.length === 1 ? mismatchedEps[0] : (mismatchedEps.length === 0 ? erroredFlowEp : null);
+    if (!busy && (mismatchedEps.length > 0 || erroredFlowEp)) {
+      switchFlowBtn.hidden = false;
+      switchFlowBtn.className = mismatchedEps.length > 0 ? '' : 'secondary';
+      switchFlowBtn.textContent = mismatchedEps.length > 1
+        ? `⇄ Chuyển ${mismatchedEps.length} tập sang project Flow mới`
+        : '⇄ Chuyển sang project Flow mới';
+      switchFlowBtn.onclick = () => runAction(() => window.studio.shortfilmSwitchFlowProject({
+        filmId: film.id,
+        episodeId: switchTargetEp ? switchTargetEp.id : null,
+        resetDownloaded: false,
+        startProduce: true
+      }), `Đã chuyển sang project Flow mới trên profile ${activeProfileText}.`);
+    } else {
+      switchFlowBtn.hidden = true;
+      switchFlowBtn.onclick = null;
+    }
 
     $('sf-pause-btn').hidden = !busy;
     $('sf-pause-btn').disabled = Boolean(state.pauseRequested);
@@ -983,7 +1549,7 @@
     $('sf-badge-logs').textContent = errCount ? `${errCount} lỗi` : String((film?.events || []).length);
 
     syncFormFromFilm(film);
-    if (activeTab === 'bible') renderBible(film);
+    if (activeTab === 'bible') renderBible(film, busy);
     if (activeTab === 'assets') renderAssets(film, busy);
     if (activeTab === 'episodes') renderEpisodes(film, busy);
     if (activeTab === 'logs') renderLogs(film);
@@ -1024,6 +1590,10 @@
     filmId: state?.film?.id || null,
     config: readFormConfig()
   }), 'Đã gửi lệnh lên kịch bản phim ngắn 9:16.');
+  $('sf-toggle-import-bible-btn').onclick = () => {
+    bibleImportOpen = !bibleImportOpen;
+    render(true);
+  };
   $('sf-generate-all-assets').onclick = () => {
     if (state?.film?.id) runAction(() => window.studio.shortfilmGenerateAssets({ filmId: state.film.id }));
   };

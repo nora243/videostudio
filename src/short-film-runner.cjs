@@ -6,6 +6,7 @@ const { generateAndCleanGeminiImage } = require('./gemini-image.cjs');
 const { urls } = require('./service-urls.cjs');
 const { VideoLibrary } = require('./library.cjs');
 const { FlowProjects, browserDriver } = require('./flow-projects.cjs');
+const { projectUrl } = require('./flow.cjs');
 const { FlowRunner } = require('./flow-runner.cjs');
 const { UpscaleRunner } = require('./upscale-runner.cjs');
 const { PostProduction } = require('./postproduction.cjs');
@@ -14,6 +15,8 @@ const { pipelineSteps } = require('./pipeline-steps.cjs');
 const { inspect1080 } = require('./media-quality.cjs');
 const {
   EPISODE_STAGES,
+  isPlushSilentStyle,
+  isWartimeNostalgiaStyle,
   buildSeriesBiblePrompt,
   parseSeriesBible,
   buildCharacterImagePrompt,
@@ -59,6 +62,7 @@ class ShortFilmRunner {
     root,
     connect,
     getActiveProfileId,
+    getProfiles = () => [],
     getFlow,
     executable,
     recordBalance,
@@ -71,6 +75,7 @@ class ShortFilmRunner {
       root,
       connect,
       getActiveProfileId,
+      getProfiles,
       getFlow,
       executable,
       recordBalance,
@@ -86,8 +91,43 @@ class ShortFilmRunner {
     this.pauseRequested = false;
     this.activeTask = null;
     this.activeEpisodeContext = null;
+    this.episodeWsCache = new Map();
     this.index = this.loadIndex();
     this.recoverInterruptedStates();
+  }
+
+  resolveProfileInfo(profileId) {
+    const id = profileId || 'default';
+    let list = [];
+    try { list = this.getProfiles?.() || []; } catch {}
+    const found = Array.isArray(list) ? list.find(p => p.id === id) : null;
+    if (found) {
+      return {
+        id: found.id,
+        name: found.name || found.email || found.id,
+        email: found.email || ''
+      };
+    }
+    return {
+      id,
+      name: id === 'default' ? 'Tài khoản mặc định' : id,
+      email: ''
+    };
+  }
+
+  readEpisodeWorkspaceCached(stateFile) {
+    if (!fs.existsSync(stateFile)) return null;
+    try {
+      const stat = fs.statSync(stateFile);
+      const stamp = `${stat.mtimeMs}:${stat.size}`;
+      const cached = this.episodeWsCache.get(stateFile);
+      if (cached && cached.stamp === stamp) return cached.data;
+      const data = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      this.episodeWsCache.set(stateFile, { stamp, data });
+      return data;
+    } catch {
+      return null;
+    }
   }
 
   loadIndex() {
@@ -200,6 +240,7 @@ class ShortFilmRunner {
       busy: this.busy,
       pauseRequested: this.pauseRequested,
       activeTask: this.activeTask,
+      activeProfile: this.resolveProfileInfo(this.getActiveProfileId?.()),
       activeId: activeFilm?.id || null,
       films: this.index.films,
       film: activeFilm
@@ -207,7 +248,9 @@ class ShortFilmRunner {
   }
 
   saveEpisodeWorkspace(epRoot, epState) {
-    atomicWrite(path.join(epRoot, 'workspace.json'), epState);
+    const stateFile = path.join(epRoot, 'workspace.json');
+    atomicWrite(stateFile, epState);
+    this.episodeWsCache.delete(stateFile);
     if (epState.flowBatch?.id) {
       atomicWrite(path.join(epRoot, 'batches', epState.flowBatch.id, 'manifest.json'), epState.flowBatch);
     }
@@ -216,25 +259,65 @@ class ShortFilmRunner {
 
   hydrateFilmProgress(film) {
     if (!film || !Array.isArray(film.episodes)) return film;
+    const activeProfileId = this.getActiveProfileId?.() || 'default';
     for (const ep of film.episodes) {
-      if (!Array.isArray(ep.scenesProgress) || !ep.scenesProgress.length) continue;
-      const needsHydration = ep.scenesProgress.some(
-        p => !['downloaded', 'queued'].includes(p.status) && p.lastFlowError === undefined
-      );
-      if (!needsHydration) continue;
       const stateFile = path.join(this.filmDir(film.id), 'episodes', ep.id, 'workspace.json');
-      if (!fs.existsSync(stateFile)) continue;
-      try {
-        const epState = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      const epState = this.readEpisodeWorkspaceCached(stateFile);
+      if (epState) {
         const jobs = epState?.flowBatch?.jobs;
-        if (!Array.isArray(jobs)) continue;
-        for (const prog of ep.scenesProgress) {
-          const job = jobs.find(j => j.sceneId === prog.sceneId);
-          if (!job) continue;
-          prog.lastFlowError = job.lastFlowError || null;
-          prog.policyBlocked = Boolean(job.policyBlocked || isPolicyErrorText(job.lastFlowError));
+        if (Array.isArray(ep.scenesProgress) && ep.scenesProgress.length && Array.isArray(jobs)) {
+          for (const prog of ep.scenesProgress) {
+            if (!['downloaded', 'queued'].includes(prog.status) && prog.lastFlowError === undefined) {
+              const job = jobs.find(j => j.sceneId === prog.sceneId);
+              if (!job) continue;
+              prog.lastFlowError = job.lastFlowError || null;
+              prog.policyBlocked = Boolean(job.policyBlocked || isPolicyErrorText(job.lastFlowError));
+            }
+          }
         }
-      } catch {}
+        if (epState.flowProject?.url) {
+          const ownerId = epState.flowProject.profileId || epState.flowBatch?.profileId || epState.activeBrowserProfileId || 'default';
+          const ownerInfo = this.resolveProfileInfo(ownerId);
+          ep.flowProject = {
+            url: epState.flowProject.url,
+            name: epState.flowProject.name || '',
+            profileId: ownerId,
+            profileName: ownerInfo.name,
+            profileEmail: ownerInfo.email,
+            boundAt: epState.flowProject.boundAt || null
+          };
+        } else if (epState.flowProjectCreation?.status === 'submitting') {
+          const ownerId = epState.activeBrowserProfileId || 'default';
+          const ownerInfo = this.resolveProfileInfo(ownerId);
+          ep.flowProject = {
+            url: epState.flowProjectCreation.url || '',
+            name: epState.flowProjectCreation.name || '',
+            profileId: ownerId,
+            profileName: ownerInfo.name,
+            profileEmail: ownerInfo.email,
+            pendingCreation: true
+          };
+        } else {
+          ep.flowProject = null;
+        }
+        ep.downloadedScenesCount = Array.isArray(jobs)
+          ? jobs.filter(j => j.status === 'downloaded').length
+          : (ep.scenesProgress || []).filter(p => p.status === 'downloaded').length;
+        ep.has720OnlyDownloaded = Array.isArray(jobs)
+          ? jobs.some(j => j.status === 'downloaded' && !j.renditions?.['1080p'])
+          : false;
+      } else {
+        ep.flowProject = ep.flowProject || null;
+        ep.downloadedScenesCount = (ep.scenesProgress || []).filter(p => p.status === 'downloaded').length;
+        ep.has720OnlyDownloaded = false;
+      }
+      const needsFlow = !(Array.isArray(ep.done) && ep.done.includes('videos') && ep.done.includes('upscale'));
+      ep.flowProfileMismatch = Boolean(
+        ep.status !== 'completed' &&
+        needsFlow &&
+        ep.flowProject &&
+        (ep.flowProject.profileId || 'default') !== activeProfileId
+      );
     }
     return film;
   }
@@ -383,6 +466,38 @@ class ShortFilmRunner {
         this.addEvent(film, 'error', 'bible.error', error.message);
       }
     });
+  }
+
+  getBiblePrompt({ filmId = null, config = {} } = {}) {
+    const mergedConfig = filmId
+      ? { ...this.loadFilm(filmId).config, ...config, ratio: '9:16', resolution: '720p' }
+      : createEmptyShortFilm(config).config;
+    return { prompt: buildSeriesBiblePrompt(mergedConfig) };
+  }
+
+  importBible({ filmId = null, config = {}, raw = '' } = {}) {
+    if (this.busy) throw new Error('Đang chạy tác vụ phim ngắn.');
+    const film = filmId ? this.loadFilm(filmId) : createEmptyShortFilm(config);
+    const mergedConfig = filmId
+      ? { ...film.config, ...config, ratio: '9:16', resolution: '720p' }
+      : film.config;
+
+    const bible = parseSeriesBible(raw, mergedConfig);
+    film.config = { ...mergedConfig, style: bible.style || mergedConfig.style };
+    Object.assign(film, bible, {
+      status: 'ready',
+      stage: 'assets',
+      error: null,
+      bibleRaw: String(raw || '').trim()
+    });
+
+    this.addEvent(
+      film,
+      'info',
+      'bible.import',
+      `Đã nhập thủ công kịch bản tổng thể JSON "${film.title}": ${film.episodes.length} tập, ${film.characters.length} nhân vật, ${film.settings.length} bối cảnh.`
+    );
+    return this.snapshot(film.id);
   }
 
   startGenerateAssets({ filmId, only = null }) {
@@ -591,6 +706,8 @@ class ShortFilmRunner {
   buildEpisodeReferences(film, episodeRoot) {
     const refDir = path.join(episodeRoot, 'references');
     fs.mkdirSync(refDir, { recursive: true });
+    const plushSilent = isPlushSilentStyle(film);
+    const wartimeNostalgia = !plushSilent && isWartimeNostalgiaStyle(film);
     const refs = [];
     for (const c of film.characters) {
       if (!c.asset?.file || !fs.existsSync(c.asset.file)) continue;
@@ -607,7 +724,11 @@ class ShortFilmRunner {
         speakerId: c.id,
         speakerName: c.name,
         displayName: `Nhân vật ${c.name}`,
-        description: `Facial identity for ${c.id} (${c.name}).`
+        description: plushSilent
+          ? `Full-body real physical plush toy identity for ${c.id} (${c.name}).`
+          : wartimeNostalgia
+            ? `Character face and locked 1945-1975 wartime outfit identity for ${c.id} (${c.name}).`
+            : `Facial identity for ${c.id} (${c.name}).`
       });
     }
     for (const s of film.settings) {
@@ -651,6 +772,8 @@ class ShortFilmRunner {
 
     const refs = this.buildEpisodeReferences(film, epRoot);
     const speakers = buildEpisodeSpeakers(film);
+    const plushSilent = isPlushSilentStyle(film);
+    const wartimeNostalgia = !plushSilent && isWartimeNostalgiaStyle(film);
     const epProject = {
       title: `${film.title} - Tập ${episode.episodeNumber}: ${episode.title}`,
       brief: episode.summaryVi,
@@ -665,12 +788,12 @@ class ShortFilmRunner {
         direction: 'short-film',
         instructions: film.fullStoryArc,
         character: film.characters.map(c => `${c.name}: ${c.faceIdentityEn}`).join('; '),
-        lockReference: false,
+        lockReference: wartimeNostalgia,
         audioMode: 'native',
-        narration: true,
-        dialogue: true,
-        ambience: 'Âm thanh môi trường tự nhiên.',
-        music: 'Nhạc nền điện ảnh nhẹ.',
+        narration: !plushSilent,
+        dialogue: !plushSilent,
+        ambience: wartimeNostalgia ? 'Tiếng làng quê thời xưa nhẹ nhàng, gió tre, ánh đèn dầu.' : 'Âm thanh môi trường tự nhiên.',
+        music: wartimeNostalgia ? 'Nhạc nền hoài niệm mộc mạc dịu nhẹ, không lấn lời thoại.' : 'Nhạc nền điện ảnh nhẹ.',
         speakers
       }
     };
@@ -681,6 +804,22 @@ class ShortFilmRunner {
       epState.project = epProject;
       epState.storyboard = structuredClone(episode.storyboard);
       epState.flowReferences = refs;
+      const boundProfileId = epState.flowProject?.profileId || epState.flowBatch?.profileId || epState.activeBrowserProfileId || 'default';
+      const doneStages = epState.productionPipeline?.done || [];
+      const needsFlow = !(doneStages.includes('videos') && doneStages.includes('upscale'));
+      if (needsFlow && (epState.flowProject?.url || epState.flowProjectCreation?.status === 'submitting') && boundProfileId !== profileId) {
+        const oldInfo = this.resolveProfileInfo(boundProfileId);
+        const newInfo = this.resolveProfileInfo(profileId);
+        const oldLabel = oldInfo.email ? `${oldInfo.name} (${oldInfo.email})` : oldInfo.name;
+        const newLabel = newInfo.email ? `${newInfo.name} (${newInfo.email})` : newInfo.name;
+        const err = new Error(`Tập ${episode.episodeNumber} đang gắn project Flow của profile cũ (${oldLabel}), không thể mở bằng profile hiện tại (${newLabel}). Hãy bấm "Chuyển sang project Flow mới" để tạo project mới trên profile hiện tại.`);
+        episode.status = 'error';
+        episode.stage = epState.productionPipeline?.stage || 'videos';
+        episode.error = err.message;
+        this.addEvent(film, 'error', 'episode.flow.mismatch', `Tập ${episode.episodeNumber}: ${err.message}`, { episodeId: episode.id });
+        throw err;
+      }
+      epState.activeBrowserProfileId = profileId;
     } else {
       epState = {
         activeProjectId: `${film.id}-${episode.id}`,
@@ -698,6 +837,7 @@ class ShortFilmRunner {
     const ownedPages = new Set();
     const persistEp = () => {
       atomicWrite(stateFile, epState);
+      this.episodeWsCache.delete(stateFile);
       library.saveWorkspace(epState);
       // Mirror live progress onto the film episode record
       const pJob = epState.productionPipeline;
@@ -705,6 +845,20 @@ class ShortFilmRunner {
         episode.stage = pJob.stage;
         episode.done = [...new Set(['script', ...pJob.done])];
         episode.detail = pJob.detail || '';
+      }
+      if (epState.flowProject?.url) {
+        const ownerId = epState.flowProject.profileId || epState.activeBrowserProfileId || profileId;
+        const ownerInfo = this.resolveProfileInfo(ownerId);
+        episode.flowProject = {
+          url: epState.flowProject.url,
+          name: epState.flowProject.name || '',
+          profileId: ownerId,
+          profileName: ownerInfo.name,
+          profileEmail: ownerInfo.email,
+          boundAt: epState.flowProject.boundAt || null
+        };
+      } else {
+        episode.flowProject = null;
       }
       if (epState.flowBatch) {
         episode.spent = epState.flowBatch.spent || 0;
@@ -729,9 +883,29 @@ class ShortFilmRunner {
 
     const flowProjects = new FlowProjects({ state: epState, persist: persistEp, connect: async () => browser, driver });
     const ensureFlow = async () => {
+      epState.activeBrowserProfileId = profileId;
       const p = await flowProjects.ensure();
       epState.flowProject.profileId = profileId;
+      epState.flowProfileLinks ||= {};
+      epState.flowProfileLinks[profileId] = {
+        flowProject: epState.flowProject,
+        flowProjectCreation: epState.flowProjectCreation || null
+      };
+      if (epState.flowBatch && !epState.flowBatch.projectUrl) {
+        epState.flowBatch.projectUrl = epState.flowProject.url;
+        epState.flowBatch.profileId = profileId;
+      }
       persistEp();
+      return p;
+    };
+    const openFlowUrl = async (url, ownerProfileId) => {
+      const targetProfileId = ownerProfileId || profileId;
+      if (targetProfileId === profileId) {
+        return flowProjects.open(url);
+      }
+      const ownerBrowser = await this.connect(targetProfileId);
+      const p = await browserDriver.openLinked(ownerBrowser, projectUrl(url));
+      ownedPages.add(p);
       return p;
     };
 
@@ -769,7 +943,7 @@ class ShortFilmRunner {
       root: epRoot,
       persist: persistEp,
       getAdapter,
-      getPage: async url => flowProjects.open(url),
+      getPage: openFlowUrl,
       getSubmissionPage: ensureFlow,
       recordBalance: amount => this.recordBalance?.(amount, profileId),
       log: epLog
@@ -779,7 +953,7 @@ class ShortFilmRunner {
       root: epRoot,
       library,
       persist: persistEp,
-      getPage: async url => flowProjects.open(url),
+      getPage: openFlowUrl,
       getAdapter,
       log: epLog
     });
@@ -1014,6 +1188,158 @@ class ShortFilmRunner {
     }
     this.resetEpisodeScene({ filmId, episodeId, sceneId });
     return this.startProduceEpisodes({ filmId, episodeId });
+  }
+
+  switchEpisodeFlowProject({ filmId, episodeId = null, resetDownloaded = false, startProduce = false }) {
+    if (this.busy) throw new Error('Đang chạy tác vụ phim ngắn. Hãy tạm dừng trước khi chuyển project Flow.');
+    const film = this.loadFilm(filmId);
+    const targets = episodeId
+      ? film.episodes.filter(e => e.id === episodeId)
+      : film.episodes.filter(e => e.status !== 'completed');
+    if (!targets.length) {
+      throw new Error(episodeId ? 'Không tìm thấy tập phim.' : 'Không có tập phim nào chưa hoàn tất để chuyển project Flow.');
+    }
+
+    const targetProfileId = this.getActiveProfileId?.() || 'default';
+    const targetInfo = this.resolveProfileInfo(targetProfileId);
+    const targetLabel = targetInfo.email ? `${targetInfo.name} (${targetInfo.email})` : targetInfo.name;
+    const clearRefBindings = list => {
+      for (const r of list || []) {
+        delete r.assetId;
+        delete r.projectUrl;
+        delete r.bindings;
+      }
+    };
+    const jobResetKeys = [
+      'submittedAt',
+      'generationWaitStartedAt',
+      'generatedAt',
+      'assetId',
+      'baseline',
+      'retryPending',
+      'reserved',
+      'error',
+      'lastFlowError',
+      'policyBlocked',
+      'prompt',
+      'cost',
+      'referenceId',
+      'referenceIds',
+      'frameIds',
+      'voiceNames',
+      'voiceMentions',
+      'configuration',
+      'projectUrl',
+      'profileId',
+      'upscale'
+    ];
+
+    const switchedNumbers = [];
+    for (const ep of targets) {
+      const epRoot = path.join(this.filmDir(film.id), 'episodes', ep.id);
+      const stateFile = path.join(epRoot, 'workspace.json');
+      if (fs.existsSync(stateFile)) {
+        const epState = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+        const oldProfileId = epState.flowProject?.profileId || epState.flowBatch?.profileId || epState.activeBrowserProfileId || null;
+        epState.flowProfileLinks ||= {};
+        if (oldProfileId && oldProfileId !== targetProfileId && epState.flowProject) {
+          epState.flowProfileLinks[oldProfileId] = {
+            flowProject: epState.flowProject,
+            flowProjectCreation: epState.flowProjectCreation || null
+          };
+        }
+        delete epState.flowProfileLinks[targetProfileId];
+        epState.activeBrowserProfileId = targetProfileId;
+        epState.flowProject = null;
+        epState.flowProjectCreation = null;
+        epState.flowPrepared = null;
+        clearRefBindings(epState.flowReferences);
+        clearRefBindings(epState.productionPipeline?.input?.references);
+        clearRefBindings(epState.flowBatch?.options?.references);
+
+        const jobs = Array.isArray(epState.flowBatch?.jobs) ? epState.flowBatch.jobs : [];
+        const hasDownloaded = !resetDownloaded && jobs.some(j => j.status === 'downloaded');
+        if (!hasDownloaded) {
+          epState.flowBatch = null;
+          epState.productionPipeline = null;
+          ep.done = ep.storyboard?.scenes?.length ? ['script'] : [];
+          ep.stage = 'script';
+          ep.status = ep.storyboard?.scenes?.length ? 'ready' : 'pending';
+          ep.error = null;
+          ep.scenesProgress = [];
+          ep.output = null;
+          ep.spent = 0;
+          ep.detail = `Đã chuyển sang profile ${targetLabel} — sẽ tạo project Flow mới khi chạy`;
+        } else {
+          for (const job of jobs) {
+            if (['downloaded', 'cancelled'].includes(job.status)) continue;
+            job.status = 'queued';
+            job.retryCount = 0;
+            for (const key of jobResetKeys) delete job[key];
+          }
+          epState.flowBatch.projectUrl = null;
+          epState.flowBatch.profileId = targetProfileId;
+          delete epState.flowBatch.error;
+          epState.flowBatch.status = 'paused';
+          epState.flowBatch.pauseRequested = false;
+          if (epState.productionPipeline) {
+            delete epState.productionPipeline.error;
+            delete epState.productionPipeline.errorCode;
+            if (['running', 'failed'].includes(epState.productionPipeline.status)) {
+              epState.productionPipeline.status = 'paused';
+            }
+            const hasPending = jobs.some(j => !['downloaded', 'cancelled'].includes(j.status));
+            if (hasPending) {
+              epState.productionPipeline.done = (epState.productionPipeline.done || []).filter(s => s === 'script');
+              epState.productionPipeline.stage = 'videos';
+            }
+          }
+          const keptCount = jobs.filter(j => j.status === 'downloaded').length;
+          ep.scenesProgress = jobs.map(j => ({
+            sceneId: j.sceneId,
+            status: j.status,
+            upscale: j.upscale?.status || null,
+            error: j.error || null,
+            lastFlowError: j.lastFlowError || null,
+            policyBlocked: Boolean(j.policyBlocked || isPolicyErrorText(j.lastFlowError))
+          }));
+          ep.done = epState.productionPipeline?.done?.length
+            ? [...new Set(['script', ...epState.productionPipeline.done])]
+            : ['script'];
+          ep.stage = epState.productionPipeline?.stage || 'videos';
+          ep.status = 'paused';
+          ep.error = null;
+          ep.detail = `Đã chuyển sang profile ${targetLabel} (giữ ${keptCount} cảnh đã tải) — sẽ tạo project Flow mới cho các cảnh còn lại`;
+        }
+        ep.flowProject = null;
+        this.saveEpisodeWorkspace(epRoot, epState);
+      } else {
+        ep.flowProject = null;
+        if (ep.status === 'error') {
+          ep.status = ep.storyboard?.scenes?.length ? 'ready' : 'pending';
+          ep.error = null;
+        }
+        ep.detail = `Đã chọn profile ${targetLabel} — sẽ tạo project Flow mới khi chạy`;
+      }
+      switchedNumbers.push(ep.episodeNumber);
+    }
+
+    if (film.status === 'error' && !film.episodes.some(e => e.status === 'error')) {
+      film.status = 'ready';
+      film.error = null;
+    }
+    const scopeLabel = switchedNumbers.length === 1 ? `Tập ${switchedNumbers[0]}` : `${switchedNumbers.length} tập (${switchedNumbers.join(', ')})`;
+    this.addEvent(
+      film,
+      'info',
+      'episode.flow.switch',
+      `Đã chuyển ${scopeLabel} sang project Flow mới trên profile ${targetLabel}${resetDownloaded ? ' (tạo lại toàn bộ cảnh)' : ' (giữ các cảnh đã tải)'}.`,
+      episodeId ? { episodeId } : {}
+    );
+    if (startProduce) {
+      return this.startProduceEpisodes({ filmId: film.id, episodeId });
+    }
+    return this.snapshot(film.id);
   }
 
   startProduceEpisodes({ filmId, episodeId = null }) {

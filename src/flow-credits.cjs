@@ -41,17 +41,34 @@ async function readVisibleBalance(page) {
   return values.size === 1 ? [...values][0] : null;
 }
 
+async function avatarClickPosition(target) {
+  if (typeof target.locator !== 'function' || typeof target.boundingBox !== 'function') return null;
+  try {
+    const box = await target.boundingBox();
+    if (!box || !(box.width > 0) || !(box.height > 0)) return null;
+    const avatar = target.locator('a[aria-label*="Google Account"], a[aria-label*="Tài khoản Google"], img.gbii').first();
+    if (!await avatar.count()) return null;
+    const avatarBox = await avatar.boundingBox();
+    if (!avatarBox || !(avatarBox.width > 0) || !(avatarBox.height > 0)) return null;
+    const x = avatarBox.x + avatarBox.width / 2 - box.x;
+    const y = avatarBox.y + avatarBox.height / 2 - box.y;
+    return x >= 0 && x <= box.width && y >= 0 && y <= box.height ? { x, y } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function readFlowCredits(page) {
   let value = await readVisibleBalance(page);
   if (value !== null) return value;
   // Flow's own header overlays Google's underlying account link. Click the
-  // visible Flow wrapper first; do not force-click through an overlay.
+  // visible Flow wrapper at the Google Account avatar first; do not force-click through an overlay.
   const accounts = [
-    page.locator('.header-user-button[role="button"]'),
+    page.locator('flow-header-user-icon .header-user-button, .header-user-button[role="button"], .header-user-button'),
     page.getByRole('button', { name: /^(Thông tin về tài khoản|Account information|Account info)$/i }),
     page.getByRole('button', { name: /Google Account|Tài khoản Google/i }),
     page.locator('button[aria-label*="Google Account"], button[aria-label*="Tài khoản Google"], a[aria-label*="Google Account"], a[aria-label*="Tài khoản Google"]'),
-    page.locator('header button:has(img), header a:has(img), button.user-avatar, .user-menu-button')
+    page.locator('flow-header-user-icon, button.user-avatar, .user-menu-button, header button:has(img.gbii), header a:has(img.gbii)')
   ];
   for (const account of accounts) {
     const count = await account.count().catch(() => 0);
@@ -59,7 +76,8 @@ async function readFlowCredits(page) {
     const target = count === 1 ? account : account.first();
     try {
       if (!await target.isVisible()) continue;
-      await target.click({ timeout: 3000 });
+      const position = await avatarClickPosition(target);
+      await target.click(position ? { position, timeout: 3000 } : { timeout: 3000 });
     } catch {
       continue;
     }

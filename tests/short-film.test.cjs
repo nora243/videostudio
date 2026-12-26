@@ -663,3 +663,530 @@ test('character reference prompts enforce neck-up face-only headshots without cl
   assert.match(compiled, /Head-only face identity for linh \(Linh\)\. Use ONLY for facial likeness; dress character strictly per scene prompt outfit & hair\./);
   assert.match(compiled, /Use attached head-only character portraits strictly for facial likeness/);
 });
+
+test('plush silent style produces real physical teddy bear assets, silent scripts (2-3 min), and real-world Flow prompts', () => {
+  const {
+    PLUSH_SILENT_STYLE,
+    isPlushSilentStyle,
+    buildCharacterImagePrompt,
+    buildSettingImagePrompt
+  } = require('../src/short-film.cjs');
+
+  assert.equal(isPlushSilentStyle(PLUSH_SILENT_STYLE), true);
+  assert.equal(isPlushSilentStyle('Hoạt hình 3D điện ảnh sắc nét'), false);
+
+  const biblePrompt = buildSeriesBiblePrompt({
+    topicHint: 'Xưởng gấu bông',
+    style: PLUSH_SILENT_STYLE,
+    targetDurationSeconds: 150
+  }, 'PLUSH_BIBLE');
+  assert.match(biblePrompt, /GẤU BÔNG THẬT/i);
+  assert.match(biblePrompt, /KHÔNG LỜI THOẠI/i);
+  assert.match(biblePrompt, /150 giây/);
+  assert.match(biblePrompt, /NGUYÊN THÂN TỪ ĐẦU ĐẾN CHÂN/);
+  assert.doesNotMatch(biblePrompt, /CHỈ TỪ CỔ TRỞ LÊN/);
+  assert.match(biblePrompt, /PLUSH_BIBLE/);
+
+  const plushBibleRaw = JSON.stringify({
+    trendAnalysis: 'Video gấu bông thật kể chuyện bằng hành động thu hút tương tác cao.',
+    title: 'Chuyện Ở Xưởng Gấu Bông',
+    style: PLUSH_SILENT_STYLE,
+    logline: 'Hai chú gấu bông mới may giúp nhau chuẩn bị cho buổi khai trương xưởng.',
+    fullStoryArc: 'Mở đầu ở xưởng may, gặp sự cố chiếc nơ rơi mất, cùng tìm lại và kết thúc ấm áp.',
+    characters: [
+      {
+        id: 'gau_nau',
+        name: 'Gấu Nâu Mập',
+        role: 'Nhân vật chính',
+        gender: 'other',
+        faceIdentityEn: '45cm real physical handmade brown sherpa plush teddy bear with glossy button eyes and visible stitching seams'
+      },
+      {
+        id: 'gau_kem',
+        name: 'Gấu Kem Nhỏ',
+        role: 'Bạn thân',
+        gender: 'other',
+        faceIdentityEn: '30cm real physical handmade cream velvet plush teddy bear with embroidered nose and pastel ribbon bow'
+      }
+    ],
+    settings: [
+      {
+        id: 'xuong_gau',
+        name: 'Bàn thợ Xưởng gấu bông',
+        descriptionVi: 'Bàn gỗ xưởng may với bông gòn và cuộn vải',
+        settingDescriptionEn: 'Wooden plush workshop table with cotton baskets and fabric rolls',
+        lightingMoodEn: 'Warm golden afternoon sunlight'
+      }
+    ],
+    episodes: [
+      {
+        episodeNumber: 1,
+        title: 'Chiếc nơ bị thất lạc',
+        summaryVi: 'Gấu Nâu và Gấu Kem tìm lại chiếc nơ trước giờ gói quà.',
+        cliffhangerVi: 'Gấu Nâu phát hiện chiếc nơ mắc trên giỏ bông gòn.',
+        targetDurationSeconds: 150,
+        estimatedScenes: 15,
+        characterIds: ['gau_nau', 'gau_kem'],
+        settingIds: ['xuong_gau']
+      }
+    ]
+  });
+
+  const parsedBible = parseSeriesBible(plushBibleRaw, { style: PLUSH_SILENT_STYLE, targetDurationSeconds: 150 });
+  assert.equal(isPlushSilentStyle(parsedBible), true);
+  assert.match(parsedBible.characters[0].imagePromptEn, /full-body studio photograph/i);
+  assert.doesNotMatch(parsedBible.characters[0].imagePromptEn, /from the neck up/i);
+
+  const charImgPrompt = buildCharacterImagePrompt(parsedBible.characters[0], parsedBible);
+  assert.match(charImgPrompt, /full-body studio photograph of ONE real physical handmade stuffed plush toy/i);
+  assert.match(charImgPrompt, /NOT 3D Pixar animation, NOT CGI, NOT cartoon/i);
+  assert.doesNotMatch(charImgPrompt, /from the neck up ONLY/i);
+
+  const setImgPrompt = buildSettingImagePrompt(parsedBible.settings[0], parsedBible);
+  assert.match(setImgPrompt, /plush-toy miniature eye-level scale/i);
+  assert.match(setImgPrompt, /NOT 3D CGI, NOT cartoon/i);
+
+  const ep = parsedBible.episodes[0];
+  const epPrompt = buildEpisodeScriptPrompt(parsedBible, ep, [], 'PLUSH_EP');
+  assert.match(epPrompt, /TUYỆT ĐỐI KHÔNG THOẠI & KHÔNG THUYẾT MINH/);
+  assert.match(epPrompt, /2–3 PHÚT/);
+  assert.match(epPrompt, /real physical handmade stuffed plush teddy bears/i);
+  assert.match(epPrompt, /PLUSH_EP/);
+
+  // Even if LLM accidentally outputs dialogue/voiceover/narrator, parseEpisodeStoryboard enforces silent mode
+  const rawScenes = Array.from({ length: 12 }, (_, i) => ({
+    id: i + 1,
+    beat: i === 0 ? 'hook' : i < 11 ? 'escalation' : 'cliffhanger',
+    duration_seconds: 12,
+    characterIds: ['gau_nau', 'gau_kem'],
+    settingId: 'xuong_gau',
+    description_vi: `Gấu bông hành động cảnh ${i + 1}`,
+    voiceover_vi: 'Lời dẫn lỡ sinh ra',
+    video_prompt_en: `9:16 vertical live-action shot of real physical brown and cream stuffed plush teddy bears acting silently in scene ${i + 1}.`,
+    audio: {
+      mode: 'native',
+      narrator: 'gau_nau',
+      dialogue: [{ speaker: 'gau_nau', text: 'Thoại lỡ sinh ra' }],
+      ambience: 'Soft plush fabric rustle.',
+      music: 'Warm instrumental piano melody, no vocals.'
+    }
+  }));
+  const board = parseEpisodeStoryboard(JSON.stringify({ scenes: rawScenes }), parsedBible, ep);
+  assert.equal(board.totalDurationSeconds, 144);
+  assert.deepEqual(board.scenes[0].audio.dialogue, []);
+  assert.equal(board.scenes[0].voiceover_vi, '');
+  assert.equal(board.scenes[0].audio.narrator, '');
+  assert.equal(board.scenes[0].plushRealism, true);
+  assert.equal(board.scenes[0].silentStory, true);
+  assert.equal(board.scenes[0].flexibleAppearance, false);
+
+  const refs = [
+    { id: 'c1', name: 'sf-char-gau_nau.png', role: 'character_portrait', managedPortrait: true, speakerId: 'gau_nau', speakerName: 'Gấu Nâu Mập' },
+    { id: 's1', name: 'sf-setting-xuong_gau.png', role: 'setting', managedSetting: true, settingId: 'xuong_gau', displayName: 'Bàn thợ Xưởng gấu bông' }
+  ];
+  const compiled = flow.compilePrompt(board.scenes[0], refs, null, 'Omni 1.2 Flash');
+  assert.match(compiled, /REAL PLUSH TOY IDENTITY AUTHORITY/);
+  assert.match(compiled, /Full-body real physical plush toy identity for gau_nau \(Gấu Nâu Mập\)/);
+  assert.match(compiled, /Pure visual storytelling with NO spoken dialogue, NO voiceover/);
+  assert.match(compiled, /3D animation/);
+  assert.doesNotMatch(compiled, /Head-only face identity|CHARACTER FACE IDENTITY AUTHORITY|Match lip movements/);
+
+  const ui = fs.readFileSync(require.resolve('../src/short-film-ui.js'), 'utf8');
+  assert.ok(ui.includes(PLUSH_SILENT_STYLE), 'UI should include PLUSH_SILENT_STYLE option');
+  assert.match(ui, /value="150"/);
+  assert.match(ui, /value="180"/);
+});
+
+test('ShortFilmRunner supports prompt export and manual JSON import for Tab 1 series bible', () => {
+  const { PLUSH_SILENT_STYLE } = require('../src/short-film.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-shortfilm-bible-import-'));
+  const runner = new ShortFilmRunner({
+    root,
+    connect: async () => { throw new Error('not used'); },
+    getActiveProfileId: () => 'default',
+    getFlow: () => flow,
+    executable: () => null
+  });
+
+  try {
+    const { prompt } = runner.getBiblePrompt({
+      config: {
+        topicHint: 'Xưởng gấu bông',
+        style: PLUSH_SILENT_STYLE,
+        targetDurationSeconds: 150
+      }
+    });
+    assert.match(prompt, /Xưởng gấu bông/);
+    assert.match(prompt, /GẤU BÔNG THẬT/i);
+    assert.match(prompt, /150 giây/);
+
+    // Import without filmId creates a new film cleanly
+    const createdSnap = runner.importBible({
+      raw: sampleBibleRaw,
+      config: { topicHint: 'Chủ đề nhập tay' }
+    });
+    assert.equal(createdSnap.film.title, 'Chiếc Chìa Khóa Phòng Trọ');
+    assert.equal(createdSnap.film.status, 'ready');
+    assert.equal(createdSnap.film.stage, 'assets');
+    assert.equal(createdSnap.film.characters.length, 2);
+    assert.equal(createdSnap.film.settings.length, 2);
+    assert.equal(createdSnap.film.episodes.length, 1);
+
+    const filmId = createdSnap.film.id;
+
+    // Invalid JSON throws without overwriting saved film data
+    assert.throws(() => runner.importBible({ filmId, raw: '{"title":""}' }), /thiếu tên phim/);
+    assert.equal(runner.loadFilm(filmId).title, 'Chiếc Chìa Khóa Phòng Trọ');
+
+    // Re-importing updates the existing film and logs bible.import
+    const updatedRaw = JSON.parse(sampleBibleRaw.replace(/^```json\n|\n```$/g, ''));
+    updatedRaw.title = 'Xưởng Gấu Bông Tập Mới';
+    updatedRaw.style = PLUSH_SILENT_STYLE;
+    const updatedSnap = runner.importBible({
+      filmId,
+      config: { style: PLUSH_SILENT_STYLE, targetDurationSeconds: 150 },
+      raw: JSON.stringify(updatedRaw)
+    });
+    assert.equal(updatedSnap.film.title, 'Xưởng Gấu Bông Tập Mới');
+    assert.equal(updatedSnap.film.config.style, PLUSH_SILENT_STYLE);
+    assert.ok(updatedSnap.film.events.some(e => e.stage === 'bible.import'));
+
+    const preload = fs.readFileSync(require.resolve('../src/preload.cjs'), 'utf8');
+    const main = fs.readFileSync(require.resolve('../src/main.cjs'), 'utf8');
+    const ui = fs.readFileSync(require.resolve('../src/short-film-ui.js'), 'utf8');
+    assert.match(preload, /shortfilmBiblePrompt/);
+    assert.match(preload, /shortfilmImportBible/);
+    assert.match(main, /shortfilm-bible-prompt/);
+    assert.match(main, /shortfilm-import-bible/);
+    assert.match(ui, /sf-toggle-import-bible-btn/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('wartime nostalgia style produces 1945-1975 period assets, low-motion 2-3 min emotional scripts, and period-safe Flow prompts', () => {
+  const {
+    WARTIME_NOSTALGIA_STYLE,
+    isWartimeNostalgiaStyle,
+    buildCharacterImagePrompt,
+    buildSettingImagePrompt
+  } = require('../src/short-film.cjs');
+
+  assert.equal(isWartimeNostalgiaStyle(WARTIME_NOSTALGIA_STYLE), true);
+  assert.equal(isWartimeNostalgiaStyle('Điện ảnh hiện đại 9:16'), false);
+
+  const biblePrompt = buildSeriesBiblePrompt({
+    topicHint: 'Lá thư hậu phương gửi ra mặt trận',
+    style: WARTIME_NOSTALGIA_STYLE,
+    targetDurationSeconds: 'auto'
+  }, 'WARTIME_BIBLE');
+  assert.match(biblePrompt, /KHÁNG CHIẾN CHỐNG PHÁP.*CHỐNG MỸ/i);
+  assert.match(biblePrompt, /thế hệ cũ|hoài niệm/i);
+  assert.match(biblePrompt, /2 ĐẾN 3 PHÚT.*120–180 giây/i);
+  assert.match(biblePrompt, /góc máy đơn giản/i);
+  assert.match(biblePrompt, /biểu cảm gương mặt.*lời thoại/i);
+  assert.match(biblePrompt, /TỪ ĐẦU ĐẾN NGANG HÔNG/i);
+  assert.match(biblePrompt, /ĐỒNG NHẤT CẢ MẶT LẪN TRANG PHỤC XUYÊN SUỐT TẬP PHIM/i);
+  assert.doesNotMatch(biblePrompt, /CHỈ TỪ CỔ TRỞ LÊN/i);
+  assert.match(biblePrompt, /WARTIME_BIBLE/);
+
+  const wartimeBibleRaw = JSON.stringify({
+    trendAnalysis: 'Phim hoài niệm thời kháng chiến chạm cảm xúc thế hệ cũ.',
+    title: 'Bức Thư Dưới Ánh Đèn Dầu',
+    style: WARTIME_NOSTALGIA_STYLE,
+    logline: 'Lá thư viết vội bên ánh đèn dầu giữ trọn niềm tin ngày sum họp.',
+    fullStoryArc: 'Mở đầu ở hiên nhà tranh hậu phương và khép lại bằng ký ức ấm áp tình người.',
+    characters: [
+      {
+        id: 'me_hoa',
+        name: 'Mẹ Hoa',
+        role: 'Người mẹ hậu phương',
+        gender: 'female',
+        region: 'north',
+        voiceDescription: 'Giọng nữ trung niên miền Bắc ấm áp, chậm rãi, dễ nghe',
+        flowVoice: 'Aoede',
+        faceIdentityEn: '52-year-old 1960s rural Vietnamese mother, natural weathered skin, gentle eyes'
+      }
+    ],
+    settings: [
+      {
+        id: 'hien_nha_tranh',
+        name: 'Hiên nhà tranh ánh đèn dầu',
+        descriptionVi: 'Hiên nhà tranh vách đất thời kháng chiến',
+        settingDescriptionEn: '1960s rural Vietnamese thatched-roof clay house veranda with bamboo cot and kerosene oil lamp',
+        lightingMoodEn: 'Warm nostalgic golden kerosene lamp glow at dusk'
+      }
+    ],
+    episodes: [
+      {
+        episodeNumber: 1,
+        title: 'Đêm trước ngày lên đường',
+        summaryVi: 'Mẹ Hoa khâu lại chiếc áo cũ và dặn dò con trước sáng mai hành quân.',
+        cliffhangerVi: 'Người con cất chiếc khăn rằn vào ba lô.',
+        characterIds: ['me_hoa'],
+        settingIds: ['hien_nha_tranh']
+      }
+    ]
+  });
+
+  const parsedBible = parseSeriesBible(wartimeBibleRaw, { style: WARTIME_NOSTALGIA_STYLE, targetDurationSeconds: 'auto' });
+  assert.equal(isWartimeNostalgiaStyle(parsedBible), true);
+  assert.match(parsedBible.characters[0].imagePromptEn, /medium three-quarter character portrait/i);
+  assert.match(parsedBible.characters[0].imagePromptEn, /wearing/i);
+  assert.doesNotMatch(parsedBible.characters[0].imagePromptEn, /from the neck up|no visible clothing/i);
+  assert.match(parsedBible.settings[0].imagePromptEn, /zero modern objects/i);
+
+  const charImgPrompt = buildCharacterImagePrompt(parsedBible.characters[0], parsedBible);
+  assert.match(charImgPrompt, /medium three-quarter character portrait/i);
+  assert.match(charImgPrompt, /1945-1975 wartime-era Vietnamese facial identity/i);
+  assert.match(charImgPrompt, /Locked wartime-era outfit/i);
+  assert.match(charImgPrompt, /wearing worn traditional brown cotton ba ba shirt/i);
+  assert.doesNotMatch(charImgPrompt, /from the neck up ONLY|NO clothing/i);
+
+  const setImgPrompt = buildSettingImagePrompt(parsedBible.settings[0], parsedBible);
+  assert.match(setImgPrompt, /1945-1975 wartime-era Vietnamese location/i);
+  assert.match(setImgPrompt, /NO smartphones, NO plastic chairs, NO LED bulbs/i);
+
+  const ep = parsedBible.episodes[0];
+  const epPrompt = buildEpisodeScriptPrompt(parsedBible, ep, [], 'WARTIME_EP');
+  assert.match(epPrompt, /2 ĐẾN 3 PHÚT.*120–180 giây/i);
+  assert.match(epPrompt, /AI TỰ QUYẾT ĐỊNH SỐ PHÂN CẢNH & THỜI LƯỢNG/);
+  assert.match(epPrompt, /GÓC MÁY CỐ ĐỊNH, ÍT CHUYỂN ĐỘNG/);
+  assert.match(epPrompt, /ĐỒNG NHẤT TRANG PHỤC XUYÊN SUỐT TẬP PHIM/);
+  assert.match(epPrompt, /defaultOutfitEn/);
+  assert.match(epPrompt, /THOẠI SÂU SẮC, DỄ NGHE, DỄ HIỂU CHO THẾ HỆ CŨ/);
+  assert.match(epPrompt, /KHÔNG mô tả máu me/i);
+  assert.match(epPrompt, /WARTIME_EP/);
+
+  const rawScenes = Array.from({ length: 12 }, (_, i) => ({
+    id: i + 1,
+    beat: i === 0 ? 'hook' : i < 11 ? 'escalation' : 'cliffhanger',
+    duration_seconds: i % 2 === 0 ? 15 : 10,
+    shotType: '50mm Static Medium Close-Up',
+    cameraMove: 'Locked-off static tripod shot, zero camera movement',
+    characterIds: ['me_hoa'],
+    settingId: 'hien_nha_tranh',
+    description_vi: `Cảnh hoài niệm ${i + 1}`,
+    voiceover_vi: i === 0 ? 'Những năm tháng ấy, ánh đèn dầu chẳng khi nào tắt.' : '',
+    video_prompt_en: `9:16 vertical authentic 1960s Vietnam wartime drama, locked-off static tripod 50mm close-up in scene ${i + 1}.`,
+    audio: {
+      mode: 'native',
+      dialogue: [{ speaker: 'me_hoa', delivery: 'warm, slow, deeply emotional maternal voice', text: 'Ở nhà thầy u vẫn mong tin con từng ngày.' }],
+      ambience: 'Quiet Vietnamese countryside dusk.',
+      music: 'Soft nostalgic solo acoustic guitar underscore.'
+    }
+  }));
+  const board = parseEpisodeStoryboard(JSON.stringify({ scenes: rawScenes }), parsedBible, ep);
+  assert.equal(board.totalDurationSeconds, 150);
+  assert.equal(board.scenes[0].wartimeNostalgia, true);
+  assert.equal(board.scenes[0].flexibleAppearance, false);
+  assert.equal(board.scenes[0].voiceover_vi, 'Những năm tháng ấy, ánh đèn dầu chẳng khi nào tắt.');
+  assert.equal(board.scenes[0].audio.dialogue[0].text, 'Ở nhà thầy u vẫn mong tin con từng ngày.');
+
+  const refs = [
+    { id: 'c1', name: 'sf-char-me_hoa.png', role: 'character_portrait', managedPortrait: true, speakerId: 'me_hoa', speakerName: 'Mẹ Hoa' },
+    { id: 's1', name: 'sf-setting-hien_nha_tranh.png', role: 'setting', managedSetting: true, settingId: 'hien_nha_tranh', displayName: 'Hiên nhà tranh ánh đèn dầu' }
+  ];
+  const compiled = flow.compilePrompt(board.scenes[0], refs, null, 'Omni 1.2 Flash');
+  assert.match(compiled, /WARTIME VIETNAM PERIOD AUTHENTICITY, LOCKED OUTFIT & SIMPLE CAMERA/);
+  assert.match(compiled, /Character face and locked 1945-1975 wartime outfit identity for me_hoa \(Mẹ Hoa\)/);
+  assert.doesNotMatch(compiled, /Head-only face identity/);
+  assert.match(compiled, /me_hoa says in Vietnamese.*Ở nhà thầy u vẫn mong tin con từng ngày\./);
+  assert.match(compiled, /modern clothing, smartphone/);
+  assert.match(compiled, /fast camera movement/);
+  assert.ok(compiled.length < 2400, `Expected compact prompt < 2400 chars, got ${compiled.length}`);
+
+  const ui = fs.readFileSync(require.resolve('../src/short-film-ui.js'), 'utf8');
+  assert.ok(ui.includes(WARTIME_NOSTALGIA_STYLE), 'UI should include WARTIME_NOSTALGIA_STYLE option');
+});
+
+test('ShortFilmRunner detects Flow profile mismatch and switches episodes to a new Flow project on the active profile', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-shortfilm-switch-flow-'));
+  let activeProfileId = 'profile-a';
+  const profilesList = [
+    { id: 'profile-a', name: 'Tài khoản A', email: 'a@gmail.com' },
+    { id: 'profile-b', name: 'Tài khoản B', email: 'b@gmail.com' }
+  ];
+  const runner = new ShortFilmRunner({
+    root,
+    connect: async () => { throw new Error('connect should not be called on profile mismatch'); },
+    getActiveProfileId: () => activeProfileId,
+    getProfiles: () => profilesList,
+    getFlow: () => flow,
+    executable: () => null
+  });
+
+  try {
+    const created = runner.createFilm({ topicHint: 'Switch Flow project test' });
+    const film = runner.loadFilm(created.activeId);
+    const raw2 = JSON.parse(sampleBibleRaw.replace(/^```json\n|\n```$/g, ''));
+    raw2.episodes = [
+      { episodeNumber: 1, title: 'Tập 1', summaryVi: 'Tập 1', targetDurationSeconds: 72 },
+      { episodeNumber: 2, title: 'Tập 2', summaryVi: 'Tập 2', targetDurationSeconds: 72 }
+    ];
+    Object.assign(film, parseSeriesBible(JSON.stringify(raw2)));
+    const validScenes = Array.from({ length: 8 }, (_, i) => ({
+      id: i + 1,
+      duration_seconds: 8,
+      characterIds: ['linh'],
+      settingId: 'phong_tro',
+      description_vi: 'Cảnh ' + (i + 1),
+      video_prompt_en: '9:16 scene ' + (i + 1),
+      audio: { mode: 'native', dialogue: [{ speaker: 'linh', text: 'Thoại ' + (i + 1) }] }
+    }));
+    film.episodes[0].storyboard = parseEpisodeStoryboard(JSON.stringify({ scenes: validScenes }), film, film.episodes[0]);
+    film.episodes[0].done = ['script'];
+    film.episodes[0].stage = 'videos';
+    film.episodes[0].status = 'error';
+    film.episodes[0].error = 'Old error';
+    film.episodes[1].storyboard = parseEpisodeStoryboard(JSON.stringify({ scenes: validScenes }), film, film.episodes[1]);
+    film.episodes[1].done = ['script'];
+    film.episodes[1].stage = 'videos';
+    film.episodes[1].status = 'paused';
+    film.status = 'error';
+    film.error = 'Old error';
+    runner.saveFilm(film);
+
+    // Episode 1 has 0 downloaded scenes and a failed scene linked to profile-a
+    const ep1Root = path.join(runner.filmDir(film.id), 'episodes', 'ep-01');
+    runner.saveEpisodeWorkspace(ep1Root, {
+      activeProjectId: `${film.id}-ep-01`,
+      activeBrowserProfileId: 'profile-a',
+      flowProject: {
+        url: 'https://flow.google.com/project/old-project-ep1',
+        toolProjectId: `${film.id}-ep-01`,
+        profileId: 'profile-a',
+        name: 'Old Ep1'
+      },
+      flowProjectCreation: { status: 'linked', url: 'https://flow.google.com/project/old-project-ep1' },
+      flowPrepared: { sceneId: 1, prompt: 'old', projectUrl: 'https://flow.google.com/project/old-project-ep1' },
+      flowReferences: [{ id: 'r1', name: 'sf-char-linh.png', assetId: 'old-asset-1', projectUrl: 'https://flow.google.com/project/old-project-ep1', bindings: { 'https://flow.google.com/project/old-project-ep1': 'old-asset-1' } }],
+      productionPipeline: { id: 'pipe-ep1', projectId: `${film.id}-ep-01`, status: 'paused', stage: 'videos', done: ['script'], error: 'Old error' },
+      flowBatch: {
+        id: 'batch-ep1',
+        projectId: `${film.id}-ep-01`,
+        pipelineId: 'pipe-ep1',
+        projectUrl: 'https://flow.google.com/project/old-project-ep1',
+        profileId: 'profile-a',
+        status: 'paused',
+        error: 'Old error',
+        options: { references: [{ id: 'r1', name: 'sf-char-linh.png', assetId: 'old-asset-1', projectUrl: 'https://flow.google.com/project/old-project-ep1' }] },
+        jobs: [
+          { id: 'j1', sceneId: 1, status: 'needs_review', projectUrl: 'https://flow.google.com/project/old-project-ep1', profileId: 'profile-a', submittedAt: '2026-01-01T00:00:00Z', error: 'Old error' },
+          { id: 'j2', sceneId: 2, status: 'queued', projectUrl: 'https://flow.google.com/project/old-project-ep1', profileId: 'profile-a' }
+        ]
+      }
+    });
+
+    // Episode 2 has 1 downloaded scene (kept) + 1 needs_review scene linked to profile-a
+    const ep2Root = path.join(runner.filmDir(film.id), 'episodes', 'ep-02');
+    runner.saveEpisodeWorkspace(ep2Root, {
+      activeProjectId: `${film.id}-ep-02`,
+      activeBrowserProfileId: 'profile-a',
+      flowProject: {
+        url: 'https://flow.google.com/project/old-project-ep2',
+        toolProjectId: `${film.id}-ep-02`,
+        profileId: 'profile-a',
+        name: 'Old Ep2'
+      },
+      productionPipeline: { id: 'pipe-ep2', projectId: `${film.id}-ep-02`, status: 'paused', stage: 'videos', done: ['script'] },
+      flowBatch: {
+        id: 'batch-ep2',
+        projectId: `${film.id}-ep-02`,
+        pipelineId: 'pipe-ep2',
+        projectUrl: 'https://flow.google.com/project/old-project-ep2',
+        profileId: 'profile-a',
+        status: 'paused',
+        options: { references: [{ id: 'r1', name: 'sf-char-linh.png', assetId: 'old-asset-2', projectUrl: 'https://flow.google.com/project/old-project-ep2', bindings: { 'https://flow.google.com/project/old-project-ep2': 'old-asset-2' } }] },
+        jobs: [
+          { id: 'ep2-j1', sceneId: 1, status: 'downloaded', file: 'scene-001.mp4', assetId: 'vid-1', projectUrl: 'https://flow.google.com/project/old-project-ep2', profileId: 'profile-a' },
+          { id: 'ep2-j2', sceneId: 2, status: 'needs_review', assetId: 'vid-2', submittedAt: '2026-01-01T00:00:00Z', projectUrl: 'https://flow.google.com/project/old-project-ep2', profileId: 'profile-a', error: 'stuck' }
+        ]
+      }
+    });
+
+    // Same profile -> no mismatch
+    const snapA = runner.snapshot(film.id);
+    assert.equal(snapA.activeProfile.id, 'profile-a');
+    assert.equal(snapA.film.episodes[0].flowProfileMismatch, false);
+    assert.equal(snapA.film.episodes[0].flowProject.url, 'https://flow.google.com/project/old-project-ep1');
+    assert.equal(snapA.film.episodes[1].downloadedScenesCount, 1);
+
+    // Switch active profile to profile-b -> mismatch detected immediately!
+    activeProfileId = 'profile-b';
+    const snapB = runner.snapshot(film.id);
+    assert.equal(snapB.activeProfile.id, 'profile-b');
+    assert.equal(snapB.activeProfile.email, 'b@gmail.com');
+    assert.equal(snapB.film.episodes[0].flowProfileMismatch, true);
+    assert.equal(snapB.film.episodes[0].flowProject.profileName, 'Tài khoản A');
+    assert.equal(snapB.film.episodes[1].flowProfileMismatch, true);
+
+    // Attempting to produce ep-01 on profile-b without switching fails fast with clear Vietnamese message (before calling connect)
+    const filmForRun = runner.loadFilm(film.id);
+    await assert.rejects(
+      () => runner.runSingleEpisodePipeline(filmForRun, filmForRun.episodes[0], 'profile-b'),
+      /đang gắn project Flow của profile cũ.*Chuyển sang project Flow mới/
+    );
+
+    // Switch ep-01 (0 downloaded scenes) -> full clean unlink & reset to ready on profile-b
+    const afterEp1Switch = runner.switchEpisodeFlowProject({ filmId: film.id, episodeId: 'ep-01', resetDownloaded: false, startProduce: false });
+    assert.equal(afterEp1Switch.film.episodes[0].flowProject, null);
+    assert.equal(afterEp1Switch.film.episodes[0].flowProfileMismatch, false);
+    assert.equal(afterEp1Switch.film.episodes[0].status, 'ready');
+    assert.equal(afterEp1Switch.film.episodes[0].error, null);
+    const ep1Ws = JSON.parse(fs.readFileSync(path.join(ep1Root, 'workspace.json'), 'utf8'));
+    assert.equal(ep1Ws.activeBrowserProfileId, 'profile-b');
+    assert.equal(ep1Ws.flowProject, null);
+    assert.equal(ep1Ws.flowProjectCreation, null);
+    assert.equal(ep1Ws.flowPrepared, null);
+    assert.equal(ep1Ws.flowBatch, null);
+    assert.equal(ep1Ws.productionPipeline, null);
+    assert.equal(ep1Ws.flowReferences[0].assetId, undefined);
+    assert.equal(ep1Ws.flowReferences[0].projectUrl, undefined);
+    assert.equal(ep1Ws.flowReferences[0].bindings, undefined);
+
+    // Switch ep-02 preserving downloaded scene 1, resetting scene 2 to queued without old projectUrl/profileId
+    const afterEp2Switch = runner.switchEpisodeFlowProject({ filmId: film.id, episodeId: 'ep-02', resetDownloaded: false, startProduce: false });
+    assert.equal(afterEp2Switch.film.episodes[1].flowProject, null);
+    assert.equal(afterEp2Switch.film.episodes[1].flowProfileMismatch, false);
+    assert.equal(afterEp2Switch.film.episodes[1].scenesProgress[0].status, 'downloaded');
+    assert.equal(afterEp2Switch.film.episodes[1].scenesProgress[1].status, 'queued');
+    const ep2Ws = JSON.parse(fs.readFileSync(path.join(ep2Root, 'workspace.json'), 'utf8'));
+    assert.equal(ep2Ws.activeBrowserProfileId, 'profile-b');
+    assert.equal(ep2Ws.flowProject, null);
+    assert.equal(ep2Ws.flowBatch.projectUrl, null);
+    assert.equal(ep2Ws.flowBatch.profileId, 'profile-b');
+    assert.equal(ep2Ws.flowBatch.options.references[0].assetId, undefined);
+    assert.equal(ep2Ws.flowBatch.options.references[0].bindings, undefined);
+    assert.equal(ep2Ws.flowBatch.jobs[0].status, 'downloaded');
+    assert.equal(ep2Ws.flowBatch.jobs[0].projectUrl, 'https://flow.google.com/project/old-project-ep2');
+    assert.equal(ep2Ws.flowBatch.jobs[0].profileId, 'profile-a');
+    assert.equal(ep2Ws.flowBatch.jobs[1].status, 'queued');
+    assert.equal(ep2Ws.flowBatch.jobs[1].projectUrl, undefined);
+    assert.equal(ep2Ws.flowBatch.jobs[1].profileId, undefined);
+    assert.equal(ep2Ws.flowBatch.jobs[1].submittedAt, undefined);
+    const ep2Manifest = JSON.parse(fs.readFileSync(path.join(ep2Root, 'batches', 'batch-ep2', 'manifest.json'), 'utf8'));
+    assert.equal(ep2Manifest.jobs[1].status, 'queued');
+    assert.equal(ep2Manifest.projectUrl, null);
+
+    // Switch ep-02 with resetDownloaded: true clears downloaded scenes too and starts fresh
+    let produceCalledWith = null;
+    runner.startProduceEpisodes = args => { produceCalledWith = args; return runner.snapshot(film.id); };
+    runner.switchEpisodeFlowProject({ filmId: film.id, episodeId: 'ep-02', resetDownloaded: true, startProduce: true });
+    assert.deepEqual(produceCalledWith, { filmId: film.id, episodeId: 'ep-02' });
+    const ep2WsReset = JSON.parse(fs.readFileSync(path.join(ep2Root, 'workspace.json'), 'utf8'));
+    assert.equal(ep2WsReset.flowBatch, null);
+    assert.equal(ep2WsReset.productionPipeline, null);
+
+    // Verify UI wires shortfilmSwitchFlowProject & flowResetProject
+    const sfUi = fs.readFileSync(require.resolve('../src/short-film-ui.js'), 'utf8');
+    assert.match(sfUi, /shortfilmSwitchFlowProject/);
+    assert.match(sfUi, /sf-switch-flow-btn/);
+    assert.match(sfUi, /sf-flow-project-bar/);
+    const rendererUi = fs.readFileSync(require.resolve('../src/renderer.js'), 'utf8');
+    assert.match(rendererUi, /flowResetProject/);
+    assert.match(rendererUi, /flow-reset-project/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

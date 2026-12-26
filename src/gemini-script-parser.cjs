@@ -1,0 +1,364 @@
+const fs = require('node:fs');
+const path = require('node:path');
+
+const DEFAULT_SCRIPTS_DIR = 'E:\\Tools\\ComfyColab\\kich-ban';
+const DEFAULT_OUTPUTS_DIR = 'E:\\Tools\\ComfyColab\\outputs';
+
+const RESERVED_WINDOWS_NAMES = new Set([
+  'CON', 'PRN', 'AUX', 'NUL',
+  'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',
+  'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9'
+]);
+
+function sanitizePathSegment(value, fallback = 'item') {
+  let clean = String(value ?? '')
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/[. ]+$/g, '');
+  if (!clean || clean === '.' || clean === '..') clean = fallback;
+  if (RESERVED_WINDOWS_NAMES.has(clean.toUpperCase())) clean = '_' + clean;
+  return clean.slice(0, 120).replace(/[. ]+$/g, '') || fallback;
+}
+
+function scriptOutputDir(outputsRoot, scriptPath) {
+  const stem = path.basename(scriptPath, path.extname(scriptPath));
+  return path.join(outputsRoot || DEFAULT_OUTPUTS_DIR, sanitizePathSegment(stem, 'script'));
+}
+
+function sceneOutputFile(outputDir, sceneId) {
+  return path.join(outputDir, sanitizePathSegment(String(sceneId), 'scene') + '.mp4');
+}
+
+function normalizeText(value) {
+  return String(value ?? '')
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function stripReferenceTags(text) {
+  return normalizeText(
+    String(text ?? '')
+      .replace(/\[reference generation\]/gi, '')
+      .replace(/<Picture\s*\d+>/gi, 'the described scene')
+      .replace(/Picture\s+1\b/gi, 'the opening frame')
+      .replace(/Picture\s+2\b/gi, 'the final frame')
+      .replace(/<Subject\s*(\d+)>/gi, 'subject $1')
+      .replace(/\b(macro|documentary|horror|action|close-up|aerial|drone|pov)?\s*photograph(s)?\b/gi, 'cinematic video shot$2')
+      .replace(/\blive-action\s+still\b/gi, 'live-action video frame')
+      .replace(/\s{2,}/g, ' ')
+  );
+}
+
+function buildDurationHeader(raw, entry) {
+  const ratio = String(raw?.project?.aspect_ratio || raw?.ratio || '9:16').trim() || '9:16';
+  const orientation = ratio === '9:16' ? 'vertical 9:16' : ratio === '16:9' ? 'widescreen 16:9' : ratio;
+  const durationVal = Number(entry?.duration ?? entry?.duration_seconds);
+  const durationText = Number.isFinite(durationVal) && durationVal > 0
+    ? ` (about ${durationVal} seconds)`
+    : '';
+  return `Create a cinematic live-action ${orientation} video${durationText}, realistic lighting and physics, no on-screen text, no subtitles, no watermarks.`;
+}
+
+function softenGeminiVideoPrompt(prompt) {
+  const replacements = [
+    [/\bdocumentary horror action\b/gi, 'dramatic suspenseful'],
+    [/\burban-horror\b/gi, 'atmospheric mystery'],
+    [/\bhorror\b/gi, 'suspenseful mystery'],
+    [/\bthriller\b/gi, 'dramatic'],
+    [/\bspine-chilling\b/gi, 'mysterious'],
+    [/\bchillingly\b/gi, 'calmly'],
+    [/\bterrifying\b/gi, 'dramatic'],
+    [/\bhaunting\b/gi, 'atmospheric'],
+    [/\beerie\b/gi, 'quiet misty'],
+    [/\bcreepy\b/gi, 'mysterious'],
+    [/\bghostly\b/gi, 'faint misty'],
+    [/\bunseen figure\b/gi, 'customer'],
+    [/\bpale wet wrinkled fingertips\b/gi, 'rain-dampened customer hand'],
+    [/\bpale wet fingers\b/gi, 'rain-dampened gloved hand'],
+    [/\bwrinkled fingertips\b/gi, 'damp fingertips'],
+    [/\bsoggy yellowed antique paper banknote\b/gi, 'damp vintage paper voucher'],
+    [/\bsoggy antique banknote\b/gi, 'damp vintage paper ticket'],
+    [/\bantique paper banknote\b/gi, 'folded vintage paper ticket'],
+    [/\bbanknote\b/gi, 'paper ticket'],
+    [/\bangry red\b/gi, 'bright red'],
+    [/\bviolently\b/gi, 'suddenly'],
+    [/\bviolent\b/gi, 'forceful'],
+    [/\bdead calm\b/gi, 'completely calm'],
+    [/\bdocumentary photograph\b/gi, 'cinematic video shot'],
+    [/\bmacro photograph\b/gi, 'macro video shot'],
+    [/\bphotograph\b/gi, 'video shot']
+  ];
+  let out = normalizeText(prompt);
+  for (const [pattern, target] of replacements) {
+    out = out.replace(pattern, target);
+  }
+  if (out.length > 2200) {
+    const sections = out.split(/\n\n+/);
+    const kept = [];
+    let len = 0;
+    for (const sec of sections) {
+      if (kept.length >= 2 && len + sec.length > 2200) break;
+      kept.push(sec);
+      len += sec.length + 2;
+    }
+    out = kept.join('\n\n').slice(0, 2200).trim();
+  }
+  return out;
+}
+
+function buildShotsPrompt(raw, shot) {
+  const parts = [buildDurationHeader(raw, shot)];
+  const style = normalizeText(raw?.project?.style);
+  const assets = raw?.assets && typeof raw.assets === 'object' ? raw.assets : {};
+  const refs = Array.isArray(shot?.refs) ? shot.refs : [];
+
+  const visualDescriptions = [];
+  for (const refKey of refs) {
+    const asset = assets[refKey];
+    if (!asset?.gen_prompt) continue;
+    visualDescriptions.push(stripReferenceTags(asset.gen_prompt));
+  }
+  if (visualDescriptions.length) {
+    parts.push('Visual setup:\n' + visualDescriptions.join('\n'));
+  }
+
+  const p = shot?.prompt && typeof shot.prompt === 'object' ? shot.prompt : {};
+  const summary = stripReferenceTags(p.summary);
+  const detail = stripReferenceTags(p.detail);
+  const sound = stripReferenceTags(p.sound);
+
+  if (summary) parts.push('Scene overview:\n' + summary);
+  if (detail) parts.push('Action & camera:\n' + detail);
+  if (sound) parts.push('Audio & SFX:\n' + sound);
+  if (style && !(visualDescriptions.length && detail)) parts.push('Visual style:\n' + style);
+  return normalizeText(parts.join('\n\n'));
+}
+
+function buildItemsPrompt(raw, item) {
+  const parts = [buildDurationHeader(raw, item)];
+  const style = normalizeText(raw?.project?.style);
+  const firstPrompt = stripReferenceTags(item?.first_frame?.gen_prompt);
+  const lastPrompt = stripReferenceTags(item?.last_frame?.edit_prompt);
+  const motion = stripReferenceTags(item?.video_prompt?.motion);
+  const sound = stripReferenceTags(item?.video_prompt?.sound);
+  const specObj = item?.cutting_spec || item?.cleaning_spec || null;
+
+  if (firstPrompt) parts.push('Opening frame:\n' + firstPrompt);
+  if (specObj && typeof specObj === 'object') {
+    const lines = Object.entries(specObj)
+      .filter(([, v]) => v !== undefined && v !== null && String(v).trim())
+      .map(([k, v]) => `- ${k.replace(/_/g, ' ')}: ${String(v).trim()}`);
+    if (lines.length) parts.push('Object & physics details:\n' + lines.join('\n'));
+  }
+  if (motion) parts.push('Video action & motion:\n' + motion);
+  if (lastPrompt) parts.push('Ending state:\n' + lastPrompt);
+  if (sound) parts.push('Audio & SFX:\n' + sound);
+  if (style) parts.push('Visual style:\n' + style);
+  return normalizeText(parts.join('\n\n'));
+}
+
+function buildScenesPrompt(raw, scene) {
+  const parts = [buildDurationHeader(raw, scene)];
+  const main = normalizeText(scene?.video_prompt_en || scene?.prompt || scene?.description_vi);
+  const voiceover = normalizeText(scene?.voiceover_vi);
+  const negative = normalizeText(scene?.negative_prompt_en);
+  if (main) parts.push('Scene prompt:\n' + main);
+  if (voiceover) parts.push('Narration / dialogue (Vietnamese):\n' + voiceover);
+  if (negative) parts.push('Avoid:\n' + negative);
+  return normalizeText(parts.join('\n\n'));
+}
+
+function buildGeminiVideoPrompt(raw, entry, format) {
+  if (format === 'shots') return buildShotsPrompt(raw, entry);
+  if (format === 'items') return buildItemsPrompt(raw, entry);
+  return buildScenesPrompt(raw, entry);
+}
+
+function detectFormat(raw) {
+  if (raw && Array.isArray(raw.shots) && raw.shots.length) return { format: 'shots', list: raw.shots };
+  if (raw && Array.isArray(raw.items) && raw.items.length) return { format: 'items', list: raw.items };
+  if (raw && Array.isArray(raw.scenes) && raw.scenes.length) return { format: 'scenes', list: raw.scenes };
+  return null;
+}
+
+function parseDuration(value) {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+function parseScriptFile(scriptPath, outputsRoot = DEFAULT_OUTPUTS_DIR) {
+  const fullPath = path.resolve(String(scriptPath || ''));
+  if (!fullPath || !fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+    throw new Error(`Không tìm thấy file kịch bản: ${fullPath}`);
+  }
+  const text = fs.readFileSync(fullPath, 'utf8').replace(/^\uFEFF/, '');
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`JSON không hợp lệ (${path.basename(fullPath)}): ${err.message}`);
+  }
+  const detected = detectFormat(raw);
+  if (!detected) {
+    throw new Error(`File ${path.basename(fullPath)} không có mảng shots, items hoặc scenes hợp lệ.`);
+  }
+  const fileName = path.basename(fullPath);
+  const scriptStem = path.basename(fullPath, path.extname(fullPath));
+  const outputDir = scriptOutputDir(outputsRoot, fullPath);
+  const title = normalizeText(raw?.project?.title || raw?.title || scriptStem);
+  const aspectRatio = String(raw?.project?.aspect_ratio || raw?.ratio || '9:16').trim() || '9:16';
+  const template = raw?.template ? String(raw.template) : null;
+
+  const seenIds = new Set();
+  const scenes = detected.list.map((entry, idx) => {
+    const rawId = entry?.id !== undefined && entry?.id !== null && String(entry.id).trim() !== ''
+      ? String(entry.id).trim()
+      : `SCENE_${String(idx + 1).padStart(2, '0')}`;
+    let id = rawId;
+    if (seenIds.has(id)) id = `${rawId}_${idx + 1}`;
+    seenIds.add(id);
+
+    const outputFile = sceneOutputFile(outputDir, id);
+    let exists = false;
+    let fileSize = 0;
+    let mtimeMs = 0;
+    try {
+      const st = fs.statSync(outputFile);
+      if (st.isFile() && st.size > 1000) {
+        exists = true;
+        fileSize = st.size;
+        mtimeMs = st.mtimeMs;
+      }
+    } catch {}
+
+    return {
+      id,
+      index: idx,
+      title: normalizeText(entry?.title || entry?.description_vi || `Phân cảnh ${id}`),
+      duration: parseDuration(entry?.duration ?? entry?.duration_seconds),
+      prompt: buildGeminiVideoPrompt(raw, entry, detected.format),
+      outputFile,
+      exists,
+      fileSize,
+      mtimeMs
+    };
+  });
+
+  const existingCount = scenes.filter(s => s.exists).length;
+  return {
+    filePath: fullPath,
+    fileName,
+    scriptStem,
+    title,
+    aspectRatio,
+    format: detected.format,
+    template,
+    outputDir,
+    scenes,
+    totalScenes: scenes.length,
+    existingCount
+  };
+}
+
+function collectJsonFiles(rootDir) {
+  const results = [];
+  function walk(dir) {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+        walk(full);
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.json')) {
+        results.push(full);
+      }
+    }
+  }
+  walk(rootDir);
+  return results;
+}
+
+function scanScriptsDirectory(scriptsRoot = DEFAULT_SCRIPTS_DIR, outputsRoot = DEFAULT_OUTPUTS_DIR) {
+  const resolvedScripts = path.resolve(String(scriptsRoot || DEFAULT_SCRIPTS_DIR));
+  const resolvedOutputs = path.resolve(String(outputsRoot || DEFAULT_OUTPUTS_DIR));
+  if (!fs.existsSync(resolvedScripts)) {
+    return {
+      scriptsDir: resolvedScripts,
+      outputsDir: resolvedOutputs,
+      scripts: [],
+      categories: [],
+      warnings: [`Thư mục kịch bản không tồn tại: ${resolvedScripts}`]
+    };
+  }
+
+  const files = collectJsonFiles(resolvedScripts);
+  const scripts = [];
+  const warnings = [];
+  const categorySet = new Set();
+
+  for (const file of files) {
+    const rel = path.relative(resolvedScripts, file).replace(/\\/g, '/');
+    const relDir = path.dirname(rel).replace(/\\/g, '/');
+    const category = relDir && relDir !== '.' ? relDir : 'Gốc';
+    try {
+      const parsed = parseScriptFile(file, resolvedOutputs);
+      categorySet.add(category);
+      scripts.push({
+        ...parsed,
+        category,
+        relativePath: rel
+      });
+    } catch (err) {
+      warnings.push(`${rel}: ${err.message}`);
+    }
+  }
+
+function extractEpisodeOrder(script) {
+  const sources = [String(script?.title || ''), String(script?.fileName || '')];
+  for (const src of sources) {
+    const m = src.match(/(?:tập|tap|ep(?:isode)?)\s*[#._-]?\s*(\d+)/i);
+    if (m) return Number(m[1]);
+  }
+  const fileMatch = String(script?.fileName || '').match(/(?:^|[_\-\s])(\d+)(?=[_\-\s.]|$)/);
+  return fileMatch ? Number(fileMatch[1]) : null;
+}
+
+  scripts.sort((a, b) => {
+    const catCmp = a.category.localeCompare(b.category, 'vi', { numeric: true });
+    if (catCmp !== 0) return catCmp;
+    const epA = extractEpisodeOrder(a);
+    const epB = extractEpisodeOrder(b);
+    if (epA !== null && epB !== null && epA !== epB) return epB - epA;
+    return b.fileName.localeCompare(a.fileName, 'vi', { numeric: true });
+  });
+  const categories = [...categorySet].sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
+
+  return {
+    scriptsDir: resolvedScripts,
+    outputsDir: resolvedOutputs,
+    scripts,
+    categories,
+    warnings
+  };
+}
+
+module.exports = {
+  DEFAULT_SCRIPTS_DIR,
+  DEFAULT_OUTPUTS_DIR,
+  sanitizePathSegment,
+  scriptOutputDir,
+  sceneOutputFile,
+  buildGeminiVideoPrompt,
+  softenGeminiVideoPrompt,
+  parseScriptFile,
+  scanScriptsDirectory
+};

@@ -54,3 +54,46 @@ test('clicks the Flow wrapper rather than the covered Google account anchor', as
   assert.equal(await readFlowCredits(page), 431);
   assert.equal(page.clicks(), 1);
 });
+
+test('clicks .header-user-button (without role="button") at the inner avatar position', async () => {
+  let opened = false;
+  let clickedOptions = null;
+  const main = { locator: () => ({ count: async () => 0, innerText: async () => opened ? '616 tín dụng Google Flow' : '' }) };
+  const avatarTarget = {
+    count: async () => 1,
+    boundingBox: async () => ({ x: 798, y: 20, width: 40, height: 40 })
+  };
+  const wrapperTarget = {
+    count: async () => 1,
+    isVisible: async () => true,
+    boundingBox: async () => ({ x: 750, y: 20, width: 92, height: 40 }),
+    locator: selector => selector.includes('Tài khoản Google') ? { first: () => avatarTarget } : { first: () => ({ count: async () => 0 }) },
+    click: async opts => { clickedOptions = opts; opened = true; }
+  };
+  const page = {
+    frames: () => [main],
+    mainFrame: () => main,
+    locator: selector => selector.includes('.header-user-button') ? wrapperTarget : { count: async () => 0 },
+    getByRole: () => ({ count: async () => 0 })
+  };
+  assert.equal(await readFlowCredits(page), 616);
+  assert.deepEqual(clickedOptions?.position, { x: 68, y: 20 });
+});
+
+test('does not click unrelated header links containing images such as Flow Music', async () => {
+  let musicClicks = 0;
+  const main = { locator: () => ({ count: async () => 0, innerText: async () => '' }) };
+  const page = {
+    frames: () => [main],
+    mainFrame: () => main,
+    locator: selector => {
+      if (selector.includes('header a:has(img)') && !selector.includes('img.gbii')) {
+        return { count: async () => 1, isVisible: async () => true, click: async () => { musicClicks++; } };
+      }
+      return { count: async () => 0 };
+    },
+    getByRole: () => ({ count: async () => 0 })
+  };
+  await assert.rejects(readFlowCredits(page), /giữ menu mở/);
+  assert.equal(musicClicks, 0);
+});
