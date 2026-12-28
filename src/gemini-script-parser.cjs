@@ -38,9 +38,17 @@ function normalizeText(value) {
     .trim();
 }
 
+function stripH3EditBoilerplate(text) {
+  return String(text ?? '')
+    .replace(/^\s*Edit\s+the\s+(?:photograph|image|picture)\s+in\s+<Picture\s*\d+>\.\s*/i, '')
+    .replace(/^\s*Keep\s+(?:ONLY\s+)?the\s+exact\s+same\s+camera\s+angle[^:.\n]*?(?:completely\s+identical|identical)\s*[:.]\s*/i, '')
+    .replace(/\bChange\s+only\s+[^:.\n]*?:\s*/gi, ' ')
+    .trim();
+}
+
 function stripReferenceTags(text) {
   return normalizeText(
-    String(text ?? '')
+    stripH3EditBoilerplate(text)
       .replace(/\[reference generation\]/gi, '')
       .replace(/<Picture\s*\d+>/gi, 'the described scene')
       .replace(/Picture\s+1\b/gi, 'the opening frame')
@@ -59,7 +67,7 @@ function buildDurationHeader(raw, entry) {
   const durationText = Number.isFinite(durationVal) && durationVal > 0
     ? ` (about ${durationVal} seconds)`
     : '';
-  return `Create a cinematic live-action ${orientation} video${durationText}, realistic lighting and physics, no on-screen text, no subtitles, no watermarks.`;
+  return `Create a cinematic live-action ${orientation} video${durationText}, realistic lighting and physics, no on-screen text, no subtitles, no watermarks. Start a brand-new standalone clip — do NOT extend, continue, or repeat any previous video.`;
 }
 
 function softenGeminiVideoPrompt(prompt) {
@@ -134,6 +142,36 @@ function buildShotsPrompt(raw, shot) {
   if (detail) parts.push('Action & camera:\n' + detail);
   if (sound) parts.push('Audio & SFX:\n' + sound);
   if (style && !(visualDescriptions.length && detail)) parts.push('Visual style:\n' + style);
+  return normalizeText(parts.join('\n\n'));
+}
+
+function buildExtendShotsPrompt(raw, shot) {
+  const durationVal = parseDuration(shot?.duration ?? shot?.duration_seconds) || 10;
+  const parts = [
+    `Extend the immediately previous video seamlessly by about ${durationVal} more seconds starting directly from its exact final frame (same camera perspective, same exact location, same lighting, same props, continuous real-time motion — zero jump cut, zero scene reset, no on-screen text, no subtitles, no watermarks).`
+  ];
+  const p = shot?.prompt && typeof shot.prompt === 'object' ? shot.prompt : {};
+  const summary = stripReferenceTags(p.summary);
+  const detail = stripReferenceTags(p.detail);
+  const sound = stripReferenceTags(p.sound);
+
+  if (!detail) {
+    const assets = raw?.assets && typeof raw.assets === 'object' ? raw.assets : {};
+    const refs = Array.isArray(shot?.refs) ? shot.refs : [];
+    const visualDescriptions = [];
+    for (const refKey of refs) {
+      const asset = assets[refKey];
+      if (!asset?.gen_prompt) continue;
+      visualDescriptions.push(stripReferenceTags(asset.gen_prompt));
+    }
+    if (visualDescriptions.length) {
+      parts.push('Visual setup:\n' + visualDescriptions.join('\n'));
+    }
+  }
+
+  if (summary) parts.push('Continuation overview:\n' + summary);
+  if (detail) parts.push(`Next ${durationVal} seconds action & camera:\n` + detail);
+  if (sound) parts.push('Audio & SFX:\n' + sound);
   return normalizeText(parts.join('\n\n'));
 }
 
@@ -214,6 +252,7 @@ function parseScriptFile(scriptPath, outputsRoot = DEFAULT_OUTPUTS_DIR) {
   const template = raw?.template ? String(raw.template) : null;
 
   const seenIds = new Set();
+  let prevId = null;
   const scenes = detected.list.map((entry, idx) => {
     const rawId = entry?.id !== undefined && entry?.id !== null && String(entry.id).trim() !== ''
       ? String(entry.id).trim()
@@ -221,6 +260,12 @@ function parseScriptFile(scriptPath, outputsRoot = DEFAULT_OUTPUTS_DIR) {
     let id = rawId;
     if (seenIds.has(id)) id = `${rawId}_${idx + 1}`;
     seenIds.add(id);
+
+    const prevSceneId = idx > 0 ? prevId : null;
+    prevId = id;
+    const rawExtend = detected.format === 'shots' && Boolean(entry?.extend_from_prev ?? entry?.extendFromPrev ?? false);
+    const extendFromPrev = Boolean(idx > 0 && rawExtend);
+    const extendPrompt = extendFromPrev ? buildExtendShotsPrompt(raw, entry) : null;
 
     const outputFile = sceneOutputFile(outputDir, id);
     let exists = false;
@@ -241,6 +286,9 @@ function parseScriptFile(scriptPath, outputsRoot = DEFAULT_OUTPUTS_DIR) {
       title: normalizeText(entry?.title || entry?.description_vi || `Phân cảnh ${id}`),
       duration: parseDuration(entry?.duration ?? entry?.duration_seconds),
       prompt: buildGeminiVideoPrompt(raw, entry, detected.format),
+      extendFromPrev,
+      prevSceneId,
+      extendPrompt,
       outputFile,
       exists,
       fileSize,
@@ -358,6 +406,7 @@ module.exports = {
   scriptOutputDir,
   sceneOutputFile,
   buildGeminiVideoPrompt,
+  buildExtendShotsPrompt,
   softenGeminiVideoPrompt,
   parseScriptFile,
   scanScriptsDirectory

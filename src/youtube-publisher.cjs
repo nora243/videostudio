@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const { urls } = require('./service-urls.cjs');
+const { setLocalInputFiles } = require('./cdp-file-input.cjs');
 const {
   makeStopError,
   randomInt,
@@ -403,7 +404,7 @@ async function publishVideo(page, item, options = {}, callbacks = {}) {
 
   const fileInput = await openUploadDialog(page, pacing, shouldStop, report);
   report('youtube.upload.select', `Đang nạp file video: ${item.fileName}`);
-  await fileInput.setInputFiles(item.videoPath);
+  await setLocalInputFiles(page, fileInput, item.videoPath);
 
   // Wait for Step 1 Details editor to render
   const titleBox = page.locator('ytcp-uploads-dialog ytcp-video-title #textbox, ytcp-uploads-dialog #title-textarea #textbox').first();

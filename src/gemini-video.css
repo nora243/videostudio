@@ -135,6 +135,29 @@ body[data-view="geminivideo"] main > :not(header):not(#geminivideo-section):not(
   margin: 0;
   accent-color: #b8a3ff;
 }
+.gv-tg-details {
+  border: 1px solid #243044;
+  border-radius: 7px;
+  padding: 6px 8px;
+  background: #0f1622;
+}
+.gv-tg-details summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: #b8a3ff;
+  user-select: none;
+}
+.gv-tg-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 7px;
+}
+.gv-tg-fields input {
+  margin: 0;
+  font-size: 11px;
+  padding: 6px 8px;
+}
 .gv-btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .gv-btn-row button { font-size: 10px; padding: 6px 9px; }
 

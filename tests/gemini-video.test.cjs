@@ -927,3 +927,522 @@ test('GeminiVideoRunner rotates desktop account on GEMINI_QUOTA_LIMIT without re
   assert.ok(acc1.exhaustedUntil);
   assert.ok(acc1.currentResetText.includes('23:55'));
 });
+
+test('generateGeminiVideoDesktop reuses already-open Tasks thread on first scene and opens new one from regular chat', async t => {
+  const { generateGeminiVideoDesktop } = require('../src/gemini-desktop-uia.cjs');
+  const dir = makeTempDir(t);
+  const rawPath = path.join(dir, 'raw.mp4');
+
+  // Case 1: Already inside an active Tasks thread -> skips new-chat & select-mode, calls onThreadReady
+  const actions1 = [];
+  let threadReady1 = false;
+  let pollCount1 = 0;
+  await generateGeminiVideoDesktop({
+    prompt: 'Create a calm sunrise video.',
+    rawPath,
+    taskMode: true,
+    reuseThread: false,
+    onThreadReady: () => { threadReady1 = true; },
+    _runAction: async (action, opts) => {
+      actions1.push({ action, responseId: opts?.responseId || '' });
+      if (action === 'status') return { ok: true, installed: true, running: true, account: 'Sơn Lê', downloadsDir: dir };
+      if (action === 'poll-state') {
+        pollCount1++;
+        if (pollCount1 === 1) {
+          return {
+            ok: true,
+            hasComposer: true,
+            taskModeActive: true,
+            stopVisible: false,
+            responseCount: 1,
+            lastResponseId: 'resp_old',
+            downloadButtons: [{ enabled: true, disabledClass: false }]
+          };
+        }
+        return {
+          ok: true,
+          hasComposer: true,
+          taskModeActive: true,
+          stopVisible: false,
+          responseCount: 2,
+          lastResponseId: 'resp_new',
+          lastResponseDownloadButton: { found: true, enabled: true, disabledClass: false },
+          downloadButtons: [{ enabled: true, disabledClass: false }, { enabled: true, disabledClass: false }]
+        };
+      }
+      if (action === 'submit-prompt') return { ok: true, sent: true, method: 'value-pattern+invoke' };
+      if (action === 'click-download') return { ok: true, clicked: true, method: 'invoke' };
+      return { ok: true };
+    },
+    _watchDownload: async () => ({ filePath: rawPath, metadata: { width: 720, height: 1280, duration: 8 } })
+  });
+
+  assert.equal(threadReady1, true);
+  assert.equal(actions1.some(a => a.action === 'new-chat'), false);
+  assert.equal(actions1.some(a => a.action === 'select-mode'), false);
+  assert.equal(actions1.find(a => a.action === 'click-download').responseId, 'resp_new');
+
+  // Case 2: Currently in regular chat (taskModeActive: false) -> runs new-chat & select-mode(task)
+  const actions2 = [];
+  let threadReady2 = false;
+  let pollCount2 = 0;
+  await generateGeminiVideoDesktop({
+    prompt: 'Create a calm sunset video.',
+    rawPath,
+    taskMode: true,
+    reuseThread: false,
+    onThreadReady: () => { threadReady2 = true; },
+    _runAction: async (action, opts) => {
+      actions2.push({ action, mode: opts?.mode || '' });
+      if (action === 'status') return { ok: true, installed: true, running: true, account: 'Sơn Lê', downloadsDir: dir };
+      if (action === 'new-chat') return { ok: true, cleared: true, responseCount: 0, downloadCount: 0 };
+      if (action === 'select-mode') return { ok: true, selected: true, method: 'toggle', taskModeActive: true };
+      if (action === 'poll-state') {
+        pollCount2++;
+        if (pollCount2 === 1) {
+          return { ok: true, hasComposer: true, taskModeActive: false, stopVisible: false, responseCount: 0, downloadButtons: [] };
+        }
+        if (pollCount2 === 2) {
+          return { ok: true, hasComposer: true, taskModeActive: true, stopVisible: false, responseCount: 0, downloadButtons: [] };
+        }
+        return {
+          ok: true,
+          hasComposer: true,
+          taskModeActive: true,
+          stopVisible: false,
+          responseCount: 1,
+          lastResponseId: 'resp_task_1',
+          lastResponseDownloadButton: { found: true, enabled: true, disabledClass: false },
+          downloadButtons: [{ enabled: true, disabledClass: false }]
+        };
+      }
+      if (action === 'submit-prompt') return { ok: true, sent: true, method: 'value-pattern+invoke' };
+      if (action === 'click-download') return { ok: true, clicked: true, method: 'invoke' };
+      return { ok: true };
+    },
+    _watchDownload: async () => ({ filePath: rawPath, metadata: { width: 720, height: 1280, duration: 8 } })
+  });
+
+  assert.equal(threadReady2, true);
+  assert.equal(actions2.some(a => a.action === 'new-chat'), true);
+  assert.equal(actions2.find(a => a.action === 'select-mode').mode, 'task');
+});
+
+test('GeminiVideoRunner forwards desktopBackgroundMode (default true) to desktop automation', async t => {
+  const dir = makeTempDir(t);
+  const root = path.join(dir, 'ws');
+  const scriptsDir = path.join(dir, 'scripts');
+  const outputsDir = path.join(dir, 'outputs');
+  fs.mkdirSync(scriptsDir, { recursive: true });
+
+  const scriptFile = path.join(scriptsDir, 'ep_bg.json');
+  fs.writeFileSync(scriptFile, JSON.stringify({
+    project: { title: 'BG Demo', aspect_ratio: '9:16' },
+    shots: [{ id: 'BG_01', title: 'One', duration: 8, prompt: { summary: 'Calm sunrise' } }]
+  }));
+
+  const seenBg = [];
+  const runner = new GeminiVideoRunner({
+    root,
+    getProfiles: () => [],
+    defaultScriptsDir: scriptsDir,
+    defaultOutputsDir: outputsDir,
+    retryDelayMs: 5,
+    generateDesktopVideo: async ({ rawPath, backgroundMode }) => {
+      seenBg.push(backgroundMode);
+      makeFakeMp4(rawPath);
+      return { rawPath, metadata: { width: 720, height: 1280, duration: 5 } };
+    },
+    cleanWatermark: async ({ inputFile, outputFile }) => {
+      fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+      fs.copyFileSync(inputFile, outputFile);
+      return { file: outputFile, metadata: { width: 720, height: 1280, duration: 5 } };
+    }
+  });
+
+  assert.equal(runner.config.desktopBackgroundMode, true);
+  runner.updateConfig({ executionMode: 'desktop', skipExisting: false });
+  runner.enqueue({ scriptPaths: [scriptFile] });
+  runner.start();
+  await runner.completion;
+  assert.deepEqual(seenBg, [true]);
+
+  runner.clear('all');
+  runner.updateConfig({ desktopBackgroundMode: false });
+  runner.enqueue({ scriptPaths: [scriptFile] });
+  runner.start();
+  await runner.completion;
+  assert.deepEqual(seenBg, [true, false]);
+});
+
+test('formatGeminiRunNotification and GeminiVideoRunner Telegram notifications work on completion and error stop only', async t => {
+  const { formatGeminiRunNotification } = require('../src/telegram-notify.cjs');
+  const sampleDone = formatGeminiRunNotification({
+    outcome: 'completed',
+    executionMode: 'desktop',
+    desktopTaskMode: true,
+    metrics: { total: 2, completed: 2, failed: 0, skipped: 0, queued: 0, interrupted: 0 },
+    tasks: [
+      { scriptStem: 'ep_01', sceneId: 'S01', status: 'completed' },
+      { scriptStem: 'ep_01', sceneId: 'S02', status: 'completed' }
+    ],
+    elapsedSec: 125,
+    outputsDir: 'E:\\outputs'
+  });
+  assert.match(sampleDone, /Hoàn tất tạo video Gemini/);
+  assert.match(sampleDone, /2\/2 hoàn tất/);
+  assert.match(sampleDone, /2p 5s/);
+  assert.match(sampleDone, /ep_01: 2\/2/);
+
+  const sampleStop = formatGeminiRunNotification({
+    outcome: 'stopped_error',
+    executionMode: 'desktop',
+    metrics: { total: 2, completed: 1, failed: 0, queued: 1 },
+    tasks: [
+      { scriptStem: 'ep_01', sceneId: 'S01', status: 'completed' },
+      { scriptStem: 'ep_01', sceneId: 'S02', status: 'queued' }
+    ],
+    reason: 'Hết hạn mức (Đặt lại lúc 21:41)'
+  });
+  assert.match(sampleStop, /Tool bị dừng do lỗi/);
+  assert.match(sampleStop, /21:41/);
+
+  const dir = makeTempDir(t);
+  const root = path.join(dir, 'ws');
+  const scriptsDir = path.join(dir, 'scripts');
+  const outputsDir = path.join(dir, 'outputs');
+  fs.mkdirSync(scriptsDir, { recursive: true });
+  const scriptFile = path.join(scriptsDir, 'ep_tg.json');
+  fs.writeFileSync(scriptFile, JSON.stringify({
+    project: { title: 'TG Demo', aspect_ratio: '9:16' },
+    shots: [
+      { id: 'TG_01', title: 'One', duration: 8, prompt: { summary: 'A' } },
+      { id: 'TG_02', title: 'Two', duration: 8, prompt: { summary: 'B' } }
+    ]
+  }));
+
+  const sentMessages = [];
+  let mode = 'ok';
+  const runner = new GeminiVideoRunner({
+    root,
+    getProfiles: () => [],
+    defaultScriptsDir: scriptsDir,
+    defaultOutputsDir: outputsDir,
+    retryDelayMs: 5,
+    sendTelegram: async msg => {
+      sentMessages.push(msg);
+      return { ok: true, messageId: sentMessages.length };
+    },
+    generateDesktopVideo: async ({ rawPath }) => {
+      if (mode === 'quota') {
+        const err = new Error('Reached the account usage limit for video generation.');
+        err.code = 'GEMINI_QUOTA_LIMIT';
+        err.retryable = false;
+        err.profileBlocked = true;
+        throw err;
+      }
+      if (mode === 'pause') {
+        runner.pause();
+        const err = new Error('Đã tạm dừng.');
+        err.code = 'GEMINI_PAUSED';
+        throw err;
+      }
+      makeFakeMp4(rawPath);
+      return { rawPath, metadata: { width: 720, height: 1280, duration: 5 } };
+    },
+    cleanWatermark: async ({ inputFile, outputFile }) => {
+      fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+      fs.copyFileSync(inputFile, outputFile);
+      return { file: outputFile, metadata: { width: 720, height: 1280, duration: 5 } };
+    }
+  });
+
+  // Disabled -> no message
+  runner.updateConfig({ executionMode: 'desktop', telegramEnabled: false, telegramBotToken: 'tok', telegramChatId: '123', skipExisting: false });
+  runner.enqueue({ scriptPaths: [scriptFile] });
+  runner.start();
+  await runner.completion;
+  assert.equal(sentMessages.length, 0);
+
+  // Completed -> 1 message
+  runner.clear('all');
+  runner.updateConfig({ telegramEnabled: true });
+  runner.enqueue({ scriptPaths: [scriptFile] });
+  runner.start();
+  await runner.completion;
+  assert.equal(runner.status, 'completed');
+  assert.equal(sentMessages.length, 1);
+  assert.match(sentMessages[0].text, /Hoàn tất tạo video Gemini/);
+  assert.equal(sentMessages[0].chatId, '123');
+
+  // Stopped by quota error -> 1 message
+  mode = 'quota';
+  runner.clear('all');
+  runner.enqueue({ scriptPaths: [scriptFile] });
+  runner.start();
+  await runner.completion;
+  assert.equal(runner.status, 'paused');
+  assert.equal(sentMessages.length, 2);
+  assert.match(sentMessages[1].text, /Tool bị dừng do lỗi/);
+
+  // Manual pause -> NO message
+  mode = 'pause';
+  runner.clear('all');
+  runner.enqueue({ scriptPaths: [scriptFile] });
+  runner.start();
+  await runner.completion;
+  assert.equal(runner.status, 'paused');
+  assert.equal(sentMessages.length, 2);
+});
+
+test('parseScriptFile strips H3 edit boilerplate and builds explicit extendPrompt only when opted in', t => {
+  const dir = makeTempDir(t);
+  const outputs = path.join(dir, 'outputs');
+  const scriptFile = path.join(dir, 'ep_ext.json');
+  fs.writeFileSync(scriptFile, JSON.stringify({
+    project: { title: 'Extend Parse Demo', aspect_ratio: '9:16' },
+    assets: {
+      A_BASE: {
+        type: 'start_frame',
+        gen_prompt: 'Vertical 9:16 raw photograph of a quiet misty brick lane.'
+      },
+      A_S02: {
+        type: 'start_frame',
+        edit_refs: ['A_BASE'],
+        edit_refs_required: true,
+        gen_prompt: 'Edit the photograph in <Picture 1>. Keep the exact same camera angle, architectural layout, wall color, floor tiles, door/window/furniture positions, and fixed landmarks from <Picture 1> completely identical: quiet misty brick lane. Change only the gate position: green gate swings halfway open.'
+      }
+    },
+    shots: [
+      {
+        id: 'E_01',
+        title: 'Shot 1',
+        duration: 10,
+        extend_from_prev: true, // index 0 must ALWAYS be forced false
+        refs: ['A_BASE'],
+        prompt: {
+          summary: '[reference generation] Standing at closed gate.',
+          detail: '[Shot 1] First-person POV from <Picture 1>. Calm hand on gate latch.',
+          sound: 'Quiet night air.'
+        }
+      },
+      {
+        id: 'E_02',
+        title: 'Shot 2',
+        duration: 10,
+        extend_from_prev: true,
+        refs: ['A_S02'],
+        prompt: {
+          summary: '[reference generation] Gate opens slowly.',
+          detail: '[Shot 1] First-person POV from <Picture 1>. Green gate swings open.',
+          sound: 'Creaking rusty hinge.'
+        }
+      }
+    ]
+  }));
+
+  const parsed = parseScriptFile(scriptFile, outputs);
+  assert.equal(parsed.scenes[0].extendFromPrev, false);
+  assert.equal(parsed.scenes[0].prevSceneId, null);
+  assert.equal(parsed.scenes[0].extendPrompt, null);
+  assert.match(parsed.scenes[0].prompt, /do NOT extend, continue, or repeat any previous video/i);
+
+  assert.equal(parsed.scenes[1].extendFromPrev, true);
+  assert.equal(parsed.scenes[1].prevSceneId, 'E_01');
+  assert.doesNotMatch(parsed.scenes[1].prompt, /Edit the cinematic video shot/i);
+  assert.doesNotMatch(parsed.scenes[1].prompt, /Change only the gate position/i);
+  assert.match(parsed.scenes[1].prompt, /green gate swings halfway open/i);
+  assert.match(parsed.scenes[1].prompt, /do NOT extend, continue, or repeat any previous video/i);
+
+  assert.ok(parsed.scenes[1].extendPrompt);
+  assert.match(parsed.scenes[1].extendPrompt, /Extend the immediately previous video seamlessly by about 10 more seconds/i);
+  assert.match(parsed.scenes[1].extendPrompt, /Green gate swings open/);
+  assert.doesNotMatch(parsed.scenes[1].extendPrompt, /Visual setup:/);
+});
+
+test('computeTrimStartSeconds handles normal, snapped 1x extend, ignored extend, and unexpected extends', () => {
+  const { computeTrimStartSeconds } = require('../src/gemini-video-runner.cjs');
+
+  // 1. Normal standalone
+  assert.deepEqual(
+    computeTrimStartSeconds({ usingExtendPrompt: false, rawDuration: 10.02, expectedSingleDuration: 10, extendChain: null }),
+    { trimStartSeconds: 0, didExtend: false, unexpectedExtend: false }
+  );
+  // 2. Intended 1x extend (10.027 -> 20.032 snaps cleanly to 10)
+  assert.deepEqual(
+    computeTrimStartSeconds({
+      usingExtendPrompt: true,
+      rawDuration: 20.032,
+      expectedSingleDuration: 10,
+      extendChain: { sceneId: 'S01', rawDuration: 10.027, extendCount: 0 }
+    }),
+    { trimStartSeconds: 10, didExtend: true, unexpectedExtend: false }
+  );
+  // 3. Extend prompt ignored by Gemini (returns 10s fresh clip)
+  assert.deepEqual(
+    computeTrimStartSeconds({
+      usingExtendPrompt: true,
+      rawDuration: 10.0,
+      expectedSingleDuration: 10,
+      extendChain: { sceneId: 'S01', rawDuration: 10.0, extendCount: 0 }
+    }),
+    { trimStartSeconds: 0, didExtend: false, unexpectedExtend: false }
+  );
+  // 4. Unexpected extend after 10s clip
+  assert.deepEqual(
+    computeTrimStartSeconds({
+      usingExtendPrompt: false,
+      rawDuration: 20.03,
+      expectedSingleDuration: 10,
+      extendChain: { sceneId: 'S01', rawDuration: 10.0, extendCount: 0 }
+    }),
+    { trimStartSeconds: 10, didExtend: false, unexpectedExtend: true }
+  );
+  // 5. Unexpected extend after 20s cumulative clip
+  assert.deepEqual(
+    computeTrimStartSeconds({
+      usingExtendPrompt: false,
+      rawDuration: 30.01,
+      expectedSingleDuration: 10,
+      extendChain: { sceneId: 'S02', rawDuration: 20.02, extendCount: 1 }
+    }),
+    { trimStartSeconds: 20, didExtend: false, unexpectedExtend: true }
+  );
+  // 6. Unexpected 20s clip with no chain state
+  assert.deepEqual(
+    computeTrimStartSeconds({
+      usingExtendPrompt: false,
+      rawDuration: 20.04,
+      expectedSingleDuration: 10,
+      extendChain: null
+    }),
+    { trimStartSeconds: 10, didExtend: false, unexpectedExtend: true }
+  );
+});
+
+test('GeminiVideoRunner enforces max 1 consecutive extend, trims duplicates, falls back safely, and supports trimVideo without watermark removal', async t => {
+  const dir = makeTempDir(t);
+  const root = path.join(dir, 'ws');
+  const scriptsDir = path.join(dir, 'scripts');
+  const outputsDir = path.join(dir, 'outputs');
+  fs.mkdirSync(scriptsDir, { recursive: true });
+
+  const scriptFile = path.join(scriptsDir, 'ep_chain.json');
+  fs.writeFileSync(scriptFile, JSON.stringify({
+    project: { title: 'Chain Demo', aspect_ratio: '9:16' },
+    shots: [
+      { id: 'S01', title: 'Base 1', duration: 10, prompt: { summary: 'A', detail: 'DA', sound: 'SA' } },
+      { id: 'S02', title: 'Ext 1', duration: 10, extend_from_prev: true, prompt: { summary: 'B', detail: 'DB', sound: 'SB' } },
+      { id: 'S03', title: 'Capped 2nd Ext', duration: 10, extend_from_prev: true, prompt: { summary: 'C', detail: 'DC', sound: 'SC' } },
+      { id: 'S04', title: 'Ext after reset', duration: 10, extend_from_prev: true, prompt: { summary: 'D', detail: 'DD', sound: 'SD' } }
+    ]
+  }));
+
+  const calls = [];
+  const cleanTrims = [];
+  const runner = new GeminiVideoRunner({
+    root,
+    getProfiles: () => [],
+    defaultScriptsDir: scriptsDir,
+    defaultOutputsDir: outputsDir,
+    retryDelayMs: 5,
+    generateDesktopVideo: async ({ prompt, rawPath, onThreadReady }) => {
+      const isExt = /^Extend the immediately previous video/i.test(prompt);
+      const dur = isExt ? 20 : 10;
+      calls.push({ isExt, dur });
+      if (typeof onThreadReady === 'function') onThreadReady();
+      makeFakeMp4(rawPath, 720, 1280, dur);
+      return { rawPath, metadata: { width: 720, height: 1280, duration: dur } };
+    },
+    cleanWatermark: async ({ inputFile, outputFile, trimStartSeconds }) => {
+      cleanTrims.push({ scene: path.basename(outputFile, '.mp4'), trimStartSeconds });
+      fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+      fs.copyFileSync(inputFile, outputFile);
+      return { file: outputFile, metadata: { width: 720, height: 1280, duration: 10 } };
+    }
+  });
+
+  runner.updateConfig({ executionMode: 'desktop', desktopTaskMode: true, desktopExtendContinuity: true, skipExisting: false });
+  runner.enqueue({ scriptPaths: [scriptFile] });
+  runner.start();
+  await runner.completion;
+
+  assert.equal(runner.status, 'completed');
+  assert.deepEqual(calls, [
+    { isExt: false, dur: 10 }, // S01 base
+    { isExt: true, dur: 20 },  // S02 extends S01
+    { isExt: false, dur: 10 }, // S03 capped at max 1 -> standalone reset
+    { isExt: true, dur: 20 }   // S04 extends S03 cleanly
+  ]);
+  assert.deepEqual(cleanTrims, [
+    { scene: 'S01', trimStartSeconds: 0 },
+    { scene: 'S02', trimStartSeconds: 10 },
+    { scene: 'S03', trimStartSeconds: 0 },
+    { scene: 'S04', trimStartSeconds: 10 }
+  ]);
+  assert.equal(runner.tasks.find(x => x.sceneId === 'S02').extendedFromSceneId, 'S01');
+  assert.equal(runner.tasks.find(x => x.sceneId === 'S03').extendedFromSceneId, null);
+  assert.equal(runner.tasks.find(x => x.sceneId === 'S04').extendedFromSceneId, 'S03');
+
+  // Verify removeWatermark: false routes through trimVideo when trimming is required
+  const trimCalls = [];
+  const runnerNoWm = new GeminiVideoRunner({
+    root: path.join(dir, 'ws2'),
+    getProfiles: () => [],
+    defaultScriptsDir: scriptsDir,
+    defaultOutputsDir: path.join(dir, 'outputs2'),
+    retryDelayMs: 5,
+    generateDesktopVideo: async ({ prompt, rawPath, onThreadReady }) => {
+      const isExt = /^Extend the immediately previous video/i.test(prompt);
+      const dur = isExt ? 20 : 10;
+      if (typeof onThreadReady === 'function') onThreadReady();
+      makeFakeMp4(rawPath, 720, 1280, dur);
+      return { rawPath, metadata: { width: 720, height: 1280, duration: dur } };
+    },
+    trimVideo: async ({ inputFile, outputFile, trimStartSeconds }) => {
+      trimCalls.push({ scene: path.basename(outputFile, '.mp4'), trimStartSeconds });
+      fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+      fs.copyFileSync(inputFile, outputFile);
+      return { file: outputFile, metadata: { width: 720, height: 1280, duration: 10 } };
+    }
+  });
+  runnerNoWm.updateConfig({ executionMode: 'desktop', desktopTaskMode: true, desktopExtendContinuity: true, removeWatermark: false, skipExisting: false });
+  runnerNoWm.enqueue({ scriptPaths: [scriptFile] });
+  runnerNoWm.start();
+  await runnerNoWm.completion;
+  assert.equal(runnerNoWm.status, 'completed');
+  assert.deepEqual(trimCalls, [
+    { scene: 'S02', trimStartSeconds: 10 },
+    { scene: 'S04', trimStartSeconds: 10 }
+  ]);
+  // Verify fallback to standalone when S01 is skipped (skipExisting: true)
+  const skipCalls = [];
+  const runnerSkip = new GeminiVideoRunner({
+    root: path.join(dir, 'ws3'),
+    getProfiles: () => [],
+    defaultScriptsDir: scriptsDir,
+    defaultOutputsDir: path.join(dir, 'outputs3'),
+    retryDelayMs: 5,
+    generateDesktopVideo: async ({ prompt, rawPath, onThreadReady }) => {
+      const isExt = /^Extend the immediately previous video/i.test(prompt);
+      const dur = isExt ? 20 : 10;
+      skipCalls.push(isExt);
+      if (typeof onThreadReady === 'function') onThreadReady();
+      makeFakeMp4(rawPath, 720, 1280, dur);
+      return { rawPath, metadata: { width: 720, height: 1280, duration: dur } };
+    },
+    cleanWatermark: async ({ inputFile, outputFile }) => {
+      fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+      fs.copyFileSync(inputFile, outputFile);
+      return { file: outputFile, metadata: { width: 720, height: 1280, duration: 10 } };
+    }
+  });
+  makeFakeMp4(path.join(dir, 'outputs3', 'ep_chain', 'S01.mp4'), 720, 1280, 10);
+  runnerSkip.updateConfig({ executionMode: 'desktop', desktopTaskMode: true, desktopExtendContinuity: true, skipExisting: true });
+  runnerSkip.enqueue({ scriptPaths: [scriptFile] });
+  runnerSkip.start();
+  await runnerSkip.completion;
+  assert.equal(runnerSkip.status, 'completed');
+  // S01 skipped -> S02 falls back to standalone (false) -> S03 extends S02 (true) -> S04 capped (false)
+  assert.deepEqual(skipCalls, [false, true, false]);
+});

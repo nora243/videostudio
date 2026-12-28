@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld('studio', {
   gvDesktopAccountsSync:data=>ipcRenderer.invoke('gv-desktop-accounts-sync',data),
   gvDesktopAccountToggle:data=>ipcRenderer.invoke('gv-desktop-account-toggle',data),
   gvDesktopAccountSwitch:data=>ipcRenderer.invoke('gv-desktop-account-switch',data),
+  gvTelegramTest:()=>ipcRenderer.invoke('gv-telegram-test'),
   gvScanScripts:data=>ipcRenderer.invoke('gv-scan-scripts',data),
   gvLoadScript:data=>ipcRenderer.invoke('gv-load-script',data),
   gvPickDir:data=>ipcRenderer.invoke('gv-pick-dir',data),

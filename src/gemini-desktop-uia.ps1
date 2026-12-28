@@ -9,7 +9,8 @@ param(
   [string]$ResponseId = '',
   [string]$TargetEmail = '',
   [string]$SaveAsPath = '',
-  [switch]$UseMouseFallback
+  [switch]$UseMouseFallback,
+  [switch]$BackgroundMode
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,6 +49,7 @@ public static class GeminiWin32 {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
   [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
   [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageText(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
@@ -61,6 +63,26 @@ public static class GeminiWin32 {
   public const int SW_RESTORE = 9;
   public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
   public const uint MOUSEEVENTF_LEFTUP = 0x0004;
+  public const uint SWP_NOSIZE = 0x0001;
+  public const uint SWP_NOZORDER = 0x0004;
+  public const uint SWP_NOACTIVATE = 0x0010;
+
+  public static void MoveOffscreenNoActivate(IntPtr hWnd) {
+    SetWindowPos(hWnd, IntPtr.Zero, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+
+  public static void MoveOnscreen(IntPtr hWnd, int x, int y) {
+    SetWindowPos(hWnd, IntPtr.Zero, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+  }
+
+  public static void RestoreWindowIfValid(IntPtr prevHwnd, uint geminiPid) {
+    if (prevHwnd == IntPtr.Zero || !IsWindowVisible(prevHwnd)) return;
+    if (GetForegroundWindow() == prevHwnd) return;
+    uint pid;
+    GetWindowThreadProcessId(prevHwnd, out pid);
+    if (pid == geminiPid) return;
+    SetForegroundWindow(prevHwnd);
+  }
 
   public static IntPtr[] FindSaveDialogControls(IntPtr dlgHwnd) {
     IntPtr editHwnd = IntPtr.Zero;
@@ -108,7 +130,26 @@ public static class GeminiWin32 {
 }
 "@
 
-function Handle-SaveDialog([uint32]$targetPid, [string]$saveAsPath, [int]$waitMs) {
+function Get-ExternalForeground([uint32]$geminiPid) {
+  try {
+    $fg = [GeminiWin32]::GetForegroundWindow()
+    if ($fg -eq [IntPtr]::Zero) { return [IntPtr]::Zero }
+    [uint32]$fgPid = 0
+    [void][GeminiWin32]::GetWindowThreadProcessId($fg, [ref]$fgPid)
+    if ($fgPid -eq $geminiPid) { return [IntPtr]::Zero }
+    return $fg
+  } catch {
+    return [IntPtr]::Zero
+  }
+}
+
+function Restore-ExternalForeground([IntPtr]$prevFg, [uint32]$geminiPid) {
+  if (-not $BackgroundMode -or $prevFg -eq [IntPtr]::Zero) { return }
+  try { [GeminiWin32]::RestoreWindowIfValid($prevFg, $geminiPid) } catch {}
+}
+
+function Handle-SaveDialog([uint32]$targetPid, [string]$saveAsPath, [int]$waitMs, [bool]$background = $false) {
+  $prevFg = Get-ExternalForeground $targetPid
   $deadline = (Get-Date).AddMilliseconds($waitMs)
   $dlgHwnd = [IntPtr]::Zero
   while ((Get-Date) -lt $deadline) {
@@ -117,7 +158,7 @@ function Handle-SaveDialog([uint32]$targetPid, [string]$saveAsPath, [int]$waitMs
       $dlgHwnd = $dialogs[0]
       break
     }
-    Start-Sleep -Milliseconds 250
+    Start-Sleep -Milliseconds 40
   }
   if ($dlgHwnd -eq [IntPtr]::Zero) {
     return @{ found = $false; handled = $false; closed = $false; method = 'none' }
@@ -138,65 +179,79 @@ function Handle-SaveDialog([uint32]$targetPid, [string]$saveAsPath, [int]$waitMs
   $closed = $false
   $method = 'none'
 
-  # Primary path: classic Win32 WM_SETTEXT on Edit (id=1001) + BM_CLICK on Save (id=1)
-  $ctrls = [GeminiWin32]::FindSaveDialogControls($dlgHwnd)
-  $editHwnd = $ctrls[0]
-  $saveBtnHwnd = $ctrls[1]
-  if ($editHwnd -ne [IntPtr]::Zero -and $saveBtnHwnd -ne [IntPtr]::Zero) {
-    try {
-      [void][GeminiWin32]::SendMessageText($editHwnd, [GeminiWin32]::WM_SETTEXT, [IntPtr]::Zero, $saveAsPath)
-      Start-Sleep -Milliseconds 180
-      [void][GeminiWin32]::PostMessage($saveBtnHwnd, [GeminiWin32]::BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero)
-      $handled = $true
-      $method = 'win32'
-      $closeDeadline = (Get-Date).AddMilliseconds(1800)
-      while ((Get-Date) -lt $closeDeadline) {
-        Start-Sleep -Milliseconds 150
-        if (-not [GeminiWin32]::IsWindowVisible($dlgHwnd)) {
-          $closed = $true
-          break
-        }
-      }
-    } catch {}
-  }
+  try {
+    if ($background) {
+      try { [GeminiWin32]::MoveOffscreenNoActivate($dlgHwnd) } catch {}
+      Restore-ExternalForeground $prevFg $targetPid
+    }
 
-  # Fallback path: focus Save As dialog, Alt+N, paste path via clipboard, Enter
-  if (-not $closed -and [GeminiWin32]::IsWindowVisible($dlgHwnd)) {
-    $hadPriorClipText = $false
-    $priorClipText = $null
-    try {
-      if ([System.Windows.Forms.Clipboard]::ContainsText()) {
-        $hadPriorClipText = $true
-        $priorClipText = [System.Windows.Forms.Clipboard]::GetText([System.Windows.Forms.TextDataFormat]::UnicodeText)
-      }
-    } catch {}
-    try {
-      [System.Windows.Forms.Clipboard]::SetText($saveAsPath, [System.Windows.Forms.TextDataFormat]::UnicodeText)
-      Focus-GeminiWindow $dlgHwnd
-      Start-Sleep -Milliseconds 120
-      [System.Windows.Forms.SendKeys]::SendWait('%n')
-      Start-Sleep -Milliseconds 120
-      [System.Windows.Forms.SendKeys]::SendWait('^a')
-      Start-Sleep -Milliseconds 80
-      [System.Windows.Forms.SendKeys]::SendWait('^v')
-      Start-Sleep -Milliseconds 220
-      [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-      $handled = $true
-      $method = 'keys'
-      $closeDeadline2 = (Get-Date).AddMilliseconds(2200)
-      while ((Get-Date) -lt $closeDeadline2) {
-        Start-Sleep -Milliseconds 150
-        if (-not [GeminiWin32]::IsWindowVisible($dlgHwnd)) {
-          $closed = $true
-          break
-        }
-      }
-    } finally {
+    # Primary path: classic Win32 WM_SETTEXT on Edit (id=1001) + BM_CLICK on Save (id=1)
+    $ctrls = [GeminiWin32]::FindSaveDialogControls($dlgHwnd)
+    $editHwnd = $ctrls[0]
+    $saveBtnHwnd = $ctrls[1]
+    if ($editHwnd -ne [IntPtr]::Zero -and $saveBtnHwnd -ne [IntPtr]::Zero) {
       try {
-        if ($hadPriorClipText -and $null -ne $priorClipText) {
-          [System.Windows.Forms.Clipboard]::SetText($priorClipText, [System.Windows.Forms.TextDataFormat]::UnicodeText)
+        [void][GeminiWin32]::SendMessageText($editHwnd, [GeminiWin32]::WM_SETTEXT, [IntPtr]::Zero, $saveAsPath)
+        Start-Sleep -Milliseconds 80
+        [void][GeminiWin32]::PostMessage($saveBtnHwnd, [GeminiWin32]::BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero)
+        $handled = $true
+        $method = 'win32'
+        $closeDeadline = (Get-Date).AddMilliseconds(1800)
+        while ((Get-Date) -lt $closeDeadline) {
+          Start-Sleep -Milliseconds 60
+          if (-not [GeminiWin32]::IsWindowVisible($dlgHwnd)) {
+            $closed = $true
+            break
+          }
         }
       } catch {}
+    }
+
+    # Fallback path: focus Save As dialog, Alt+N, paste path via clipboard, Enter
+    if (-not $closed -and [GeminiWin32]::IsWindowVisible($dlgHwnd)) {
+      if ($background) {
+        try { [GeminiWin32]::MoveOnscreen($dlgHwnd, 120, 120) } catch {}
+      }
+      $hadPriorClipText = $false
+      $priorClipText = $null
+      try {
+        if ([System.Windows.Forms.Clipboard]::ContainsText()) {
+          $hadPriorClipText = $true
+          $priorClipText = [System.Windows.Forms.Clipboard]::GetText([System.Windows.Forms.TextDataFormat]::UnicodeText)
+        }
+      } catch {}
+      try {
+        [System.Windows.Forms.Clipboard]::SetText($saveAsPath, [System.Windows.Forms.TextDataFormat]::UnicodeText)
+        Focus-GeminiWindow $dlgHwnd
+        Start-Sleep -Milliseconds 100
+        [System.Windows.Forms.SendKeys]::SendWait('%n')
+        Start-Sleep -Milliseconds 100
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        Start-Sleep -Milliseconds 60
+        [System.Windows.Forms.SendKeys]::SendWait('^v')
+        Start-Sleep -Milliseconds 180
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        $handled = $true
+        $method = 'keys'
+        $closeDeadline2 = (Get-Date).AddMilliseconds(2200)
+        while ((Get-Date) -lt $closeDeadline2) {
+          Start-Sleep -Milliseconds 80
+          if (-not [GeminiWin32]::IsWindowVisible($dlgHwnd)) {
+            $closed = $true
+            break
+          }
+        }
+      } finally {
+        try {
+          if ($hadPriorClipText -and $null -ne $priorClipText) {
+            [System.Windows.Forms.Clipboard]::SetText($priorClipText, [System.Windows.Forms.TextDataFormat]::UnicodeText)
+          }
+        } catch {}
+      }
+    }
+  } finally {
+    if ($background) {
+      Restore-ExternalForeground $prevFg $targetPid
     }
   }
 
@@ -400,13 +455,20 @@ function Scroll-ElIntoView($el) {
 }
 
 function Click-ElMouse($el, [IntPtr]$hwnd) {
-  Focus-GeminiWindow $hwnd
-  [void](Scroll-ElIntoView $el)
-  Start-Sleep -Milliseconds 250
-  $rect = Get-SafeRect $el
-  if (-not $rect) { return $false }
-  [GeminiWin32]::LeftClick($rect.cx, $rect.cy)
-  return $true
+  [uint32]$gPid = 0
+  [void][GeminiWin32]::GetWindowThreadProcessId($hwnd, [ref]$gPid)
+  $prevFg = Get-ExternalForeground $gPid
+  try {
+    Focus-GeminiWindow $hwnd
+    [void](Scroll-ElIntoView $el)
+    Start-Sleep -Milliseconds 200
+    $rect = Get-SafeRect $el
+    if (-not $rect) { return $false }
+    [GeminiWin32]::LeftClick($rect.cx, $rect.cy)
+    return $true
+  } finally {
+    Restore-ExternalForeground $prevFg $gPid
+  }
 }
 
 function Find-Composer($all) {
@@ -948,15 +1010,21 @@ try {
 
     $inputMethod = 'none'
     $sendBtn = $null
+    $prevFgSubmit = Get-ExternalForeground $targetPid
 
     # 1) Try ValuePattern.SetValue first (background, no focus steal)
     try {
       $valPat = $composer.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
       if ($valPat -and -not $valPat.Current.IsReadOnly) {
         $valPat.SetValue($prompt)
-        Start-Sleep -Milliseconds 500
+        Start-Sleep -Milliseconds 450
         $tree = Wake-GeminiUia $hwnd
         $sendBtn = Find-SendButton $tree.all
+        if (-not $sendBtn -and $BackgroundMode) {
+          Start-Sleep -Milliseconds 450
+          $tree = Wake-GeminiUia $hwnd
+          $sendBtn = Find-SendButton $tree.all
+        }
         if ($sendBtn) { $inputMethod = 'value-pattern' }
       }
     } catch {}
@@ -999,6 +1067,7 @@ try {
             [System.Windows.Forms.Clipboard]::SetText($priorClipText, [System.Windows.Forms.TextDataFormat]::UnicodeText)
           }
         } catch {}
+        Restore-ExternalForeground $prevFgSubmit $targetPid
       }
     }
 
@@ -1039,7 +1108,8 @@ try {
     if ($sendBtn) {
       if (Invoke-El $sendBtn) {
         $sendMethod = 'invoke'
-        $d1 = (Get-Date).AddMilliseconds(1500)
+        $waitConfirmMs = if ($BackgroundMode) { 2200 } else { 1500 }
+        $d1 = (Get-Date).AddMilliseconds($waitConfirmMs)
         while ((Get-Date) -lt $d1) {
           Start-Sleep -Milliseconds 300
           $tree = Wake-GeminiUia $hwnd
@@ -1220,7 +1290,7 @@ try {
   }
 
   if ($Action -eq 'save-dialog') {
-    $dlgRes = Handle-SaveDialog $targetPid $SaveAsPath 1500
+    $dlgRes = Handle-SaveDialog $targetPid $SaveAsPath 1500 ([bool]$BackgroundMode)
     Emit-Json @{
       ok = $true
       found = $dlgRes.found
@@ -1294,14 +1364,18 @@ try {
       if (Click-ElMouse $dlBtn $hwnd) { $method = 'mouse' }
     }
 
+    $prevFgDl = Get-ExternalForeground $targetPid
     $saveDialogHandled = $false
     $saveDialogClosed = $false
     $saveDialogMethod = 'none'
     if ($method -ne 'none') {
-      $dlgRes = Handle-SaveDialog $targetPid $SaveAsPath 6000
+      $dlgRes = Handle-SaveDialog $targetPid $SaveAsPath 6000 ([bool]$BackgroundMode)
       $saveDialogHandled = [bool]$dlgRes.handled
       $saveDialogClosed = [bool]$dlgRes.closed
       $saveDialogMethod = [string]$dlgRes.method
+    }
+    if ($BackgroundMode) {
+      Restore-ExternalForeground $prevFgDl $targetPid
     }
 
     Emit-Json @{

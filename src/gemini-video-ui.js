@@ -110,7 +110,23 @@
             <label class="gv-check"><input id="gv-opt-watermark" type="checkbox" checked> Xóa watermark</label>
             <label class="gv-check"><input id="gv-opt-skip-existing" type="checkbox" checked> Bỏ qua file đã có</label>
             <label class="gv-check"><input id="gv-opt-video-tool" type="checkbox" checked> Tự bật công cụ Tạo video</label>
+            <label class="gv-check"><input id="gv-opt-telegram" type="checkbox"> Thông báo Telegram khi xong / lỗi dừng</label>
           </div>
+          <details class="gv-tg-details">
+            <summary>Cấu hình Telegram Bot</summary>
+            <div class="gv-tg-fields">
+              <label class="gv-field-label">Bot Token
+                <input id="gv-tg-token" type="password" autocomplete="off" placeholder="123456:ABC-DEF...">
+              </label>
+              <label class="gv-field-label">Chat ID
+                <input id="gv-tg-chat-id" type="text" autocomplete="off" placeholder="1937782789">
+              </label>
+              <div class="gv-btn-row">
+                <button id="gv-tg-save-btn" class="secondary" type="button">Lưu</button>
+                <button id="gv-tg-test-btn" class="secondary" type="button">Gửi thử</button>
+              </div>
+            </div>
+          </details>
         </div>
 
         <div class="gv-card">
@@ -125,6 +141,8 @@
           <div id="gv-desktop-box" class="gv-desktop-box" hidden>
             <div id="gv-desktop-status" class="gv-desktop-status" data-state="checking">Đang kiểm tra App Gemini Desktop…</div>
             <label class="gv-check gv-desktop-toggle"><input id="gv-opt-desktop-task-mode" type="checkbox"> Tạo tất cả video trong 1 luồng Nhiệm vụ</label>
+            <label class="gv-check gv-desktop-toggle"><input id="gv-opt-desktop-extend" type="checkbox" checked> Tự động Extend liền mạch theo kịch bản (tối đa 1 lần nối)</label>
+            <label class="gv-check gv-desktop-toggle"><input id="gv-opt-desktop-bg-mode" type="checkbox" checked> Chạy nền (hạn chế chiếm màn hình · hỗ trợ Desktop 2)</label>
             <label class="gv-check gv-desktop-toggle"><input id="gv-opt-desktop-auto-rotate" type="checkbox" checked> Tự đổi tài khoản còn hạn mức khi đạt giới hạn</label>
             <div class="gv-btn-row">
               <button id="gv-open-desktop-btn" type="button">Mở App Gemini</button>
@@ -426,7 +444,8 @@
       });
       const info = el('div', null, 'gv-scene-info');
       info.append(el('strong', `${sc.id} — ${sc.title}`));
-      info.append(el('small', `${sc.duration ? sc.duration + 's · ' : ''}${sc.exists ? '✓ Đã có file .mp4' : 'Chưa tạo'}`));
+      const extLabel = sc.extendFromPrev && sc.prevSceneId ? ` · ↪ Extend từ ${sc.prevSceneId}` : '';
+      info.append(el('small', `${sc.duration ? sc.duration + 's · ' : ''}${sc.exists ? '✓ Đã có file .mp4' : 'Chưa tạo'}${extLabel}`));
       row.append(cb, info);
       host.append(row);
     }
@@ -472,7 +491,7 @@
       const mainDiv = el('div', null, 'gv-cell-main');
       mainDiv.append(
         el('strong', `${t.scriptStem} / ${t.sceneId}`),
-        el('small', `${t.sceneTitle || ''}${t.skippedExisting ? ' · (dùng file đã có)' : ''}`)
+        el('small', `${t.sceneTitle || ''}${t.skippedExisting ? ' · (dùng file đã có)' : ''}${t.extendedFromSceneId ? ' · ↪ đã Extend & cắt gọn' : (t.extendFromPrev ? ' · ↪ Extend' : '')}`)
       );
       tdMain.append(mainDiv);
 
@@ -802,6 +821,11 @@
     $('gv-opt-watermark').checked = cfg.removeWatermark !== false;
     $('gv-opt-skip-existing').checked = cfg.skipExisting !== false;
     $('gv-opt-video-tool').checked = isDesktop ? Boolean(cfg.desktopUseVideoTool) : (cfg.useVideoTool !== false);
+    $('gv-opt-telegram').checked = Boolean(cfg.telegramEnabled);
+    const tgTokenEl = $('gv-tg-token');
+    const tgChatEl = $('gv-tg-chat-id');
+    if (document.activeElement !== tgTokenEl) tgTokenEl.value = cfg.telegramBotToken || '';
+    if (document.activeElement !== tgChatEl) tgChatEl.value = cfg.telegramChatId || '';
     $('gv-title').textContent = isDesktop ? 'Gemini Video (App Gemini Desktop)' : 'Gemini Video (Song song đa profile)';
     $('gv-mode-desktop').classList.toggle('is-active', isDesktop);
     $('gv-mode-browser').classList.toggle('is-active', !isDesktop);
@@ -815,12 +839,23 @@
     const taskModeEl = $('gv-opt-desktop-task-mode');
     taskModeEl.checked = Boolean(cfg.desktopTaskMode);
     taskModeEl.disabled = Boolean(state.busy);
+    const extendEl = $('gv-opt-desktop-extend');
+    if (extendEl) {
+      extendEl.checked = cfg.desktopExtendContinuity !== false;
+      extendEl.disabled = Boolean(state.busy || !cfg.desktopTaskMode);
+    }
+    const bgModeEl = $('gv-opt-desktop-bg-mode');
+    bgModeEl.checked = cfg.desktopBackgroundMode !== false;
+    bgModeEl.disabled = Boolean(state.busy);
     const autoRotateEl = $('gv-opt-desktop-auto-rotate');
     autoRotateEl.checked = cfg.desktopAutoRotateAccounts !== false;
     autoRotateEl.disabled = Boolean(state.busy);
-    $('gv-desktop-note').textContent = cfg.desktopTaskMode
-      ? 'Đang bật chế độ Nhiệm vụ: mở 1 luồng duy nhất trên App Gemini và gửi lần lượt toàn bộ video trong cùng luồng đó, tự tải video mới và xóa watermark.'
-      : 'Chạy tuần tự qua App Gemini Desktop (Windows) — mỗi video mở hội thoại mới, tự tải MP4 và xóa watermark.';
+    const bgTip = cfg.desktopBackgroundMode !== false
+      ? ' Mẹo: nhấn Win + Tab, kéo App Gemini sang Desktop 2 (không thu nhỏ) để chạy nền 100% không nháy màn hình làm việc.'
+      : '';
+    $('gv-desktop-note').textContent = (cfg.desktopTaskMode
+      ? 'Đang bật chế độ Nhiệm vụ: nếu App Gemini đang mở sẵn một luồng Nhiệm vụ thì sẽ nối tiếp luôn trong luồng đó; nếu chưa sẽ mở 1 luồng Nhiệm vụ mới cho toàn bộ hàng đợi.'
+      : 'Chạy tuần tự qua App Gemini Desktop (Windows) — mỗi video mở hội thoại mới, tự tải MP4 và xóa watermark.') + bgTip;
     renderDesktopStatus();
     renderDesktopAccounts();
 
@@ -965,16 +1000,36 @@
 
   for (const [id, key] of [
     ['gv-opt-watermark', 'removeWatermark'],
-    ['gv-opt-skip-existing', 'skipExisting']
+    ['gv-opt-skip-existing', 'skipExisting'],
+    ['gv-opt-telegram', 'telegramEnabled']
   ]) {
     $(id).addEventListener('change', () => runAction(() => api(window.studio.gvConfig({ [key]: $(id).checked }))));
   }
+  $('gv-tg-save-btn').addEventListener('click', () => runAction(async () => {
+    const res = await api(window.studio.gvConfig({
+      telegramBotToken: $('gv-tg-token').value.trim(),
+      telegramChatId: $('gv-tg-chat-id').value.trim()
+    }));
+    notify('Đã lưu cấu hình Telegram Bot.');
+    return res;
+  }));
+  $('gv-tg-test-btn').addEventListener('click', () => runAction(async () => {
+    await api(window.studio.gvConfig({
+      telegramBotToken: $('gv-tg-token').value.trim(),
+      telegramChatId: $('gv-tg-chat-id').value.trim()
+    }));
+    await api(window.studio.gvTelegramTest());
+    notify('Đã gửi tin nhắn kiểm tra tới Telegram!');
+    return null;
+  }));
   $('gv-opt-video-tool').addEventListener('change', () => {
     const key = state.config?.executionMode === 'desktop' ? 'desktopUseVideoTool' : 'useVideoTool';
     return runAction(() => api(window.studio.gvConfig({ [key]: $('gv-opt-video-tool').checked })));
   });
 
   $('gv-opt-desktop-task-mode').addEventListener('change', () => runAction(() => api(window.studio.gvConfig({ desktopTaskMode: $('gv-opt-desktop-task-mode').checked }))));
+  $('gv-opt-desktop-extend').addEventListener('change', () => runAction(() => api(window.studio.gvConfig({ desktopExtendContinuity: $('gv-opt-desktop-extend').checked }))));
+  $('gv-opt-desktop-bg-mode').addEventListener('change', () => runAction(() => api(window.studio.gvConfig({ desktopBackgroundMode: $('gv-opt-desktop-bg-mode').checked }))));
   $('gv-opt-desktop-auto-rotate').addEventListener('change', () => runAction(() => api(window.studio.gvConfig({ desktopAutoRotateAccounts: $('gv-opt-desktop-auto-rotate').checked }))));
   $('gv-desktop-scan-acc-btn').addEventListener('click', () => runAction(async () => {
     syncingDesktopAccounts = true;

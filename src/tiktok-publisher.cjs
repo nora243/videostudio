@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const { urls } = require('./service-urls.cjs');
+const { setLocalInputFiles } = require('./cdp-file-input.cjs');
 const {
   makeStopError,
   randomInt,
@@ -586,7 +587,7 @@ async function publishVideo(page, item, options = {}, callbacks = {}) {
   const fileInput = page.locator('input[type="file"]').first();
   await fileInput.waitFor({ state: 'attached', timeout: 30000 });
   report('tiktok.upload.select', `Đang nạp file video: ${item.fileName}`);
-  await fileInput.setInputFiles(item.videoPath);
+  await setLocalInputFiles(page, fileInput, item.videoPath);
 
   const uploadText = await waitForUploadComplete(page, { shouldStop, report });
   await actionPause(pacing, { shouldStop });

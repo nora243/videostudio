@@ -1456,9 +1456,13 @@
   border-color: #d5dce9;
   color: #334155;
 }
-:root[data-theme="light"] .gv-desktop-accounts-panel {
+:root[data-theme="light"] .gv-desktop-accounts-panel,
+:root[data-theme="light"] .gv-tg-details {
   background: #f6f8fc;
   border-color: #d5dce9;
+}
+:root[data-theme="light"] .gv-tg-details summary {
+  color: #4c2ec2;
 }
 :root[data-theme="light"] .gv-desktop-accounts-head strong,
 :root[data-theme="light"] .gv-acc-name-row strong {

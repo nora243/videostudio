@@ -922,6 +922,7 @@ app.whenReady().then(() => {
   handle('gv-desktop-accounts-sync',async data=>{await geminiVideoRunner.syncDesktopAccounts(data||{});return gvSnapshot();});
   handle('gv-desktop-account-toggle',data=>{geminiVideoRunner.updateDesktopAccount(data?.email,{enabled:data?.enabled});return gvSnapshot();});
   handle('gv-desktop-account-switch',async data=>{await geminiVideoRunner.switchDesktopAccountNow(data?.email,{readUsage:data?.readUsage!==false});return gvSnapshot();});
+  handle('gv-telegram-test',()=>geminiVideoRunner.testTelegramNotification());
   handle('gv-scan-scripts',data=>scanScriptsDirectory(data?.scriptsDir||geminiVideoRunner.config.scriptsDir,data?.outputsDir||geminiVideoRunner.config.outputsDir));
   handle('gv-load-script',data=>parseScriptFile(data?.scriptPath,data?.outputsDir||geminiVideoRunner.config.outputsDir));
   handle('gv-pick-dir',async data=>{
@@ -990,7 +991,7 @@ app.whenReady().then(() => {
       filename = String(filename);
       // Browser automation modules are re-required on the next action.
       if (['flow-credits.cjs', 'gemini.cjs', 'flow.cjs'].includes(filename)) return;
-      if (['main.cjs', 'preload.cjs', 'service-urls.cjs', 'storyboard.cjs','flow-runner.cjs','mp4.cjs','library.cjs','flow-projects.cjs','upscale-runner.cjs','media-quality.cjs','activity-log.cjs','reference-identity.cjs','production.cjs','script-edit.cjs','browser-profiles.cjs','postproduction.cjs','references.cjs','flow-frames.cjs','frame-capture.cjs','visual-constraints.cjs','production-pipeline.cjs','pipeline-steps.cjs','short-film.cjs','short-film-runner.cjs','gemini-image.cjs','image-watermark.cjs','publish-input.cjs','human-pacing.cjs','tiktok-schedule.cjs','tiktok-publisher.cjs','youtube-publisher.cjs','facebook-publisher.cjs','publish-runner.cjs','gemini-script-parser.cjs','video-watermark.cjs','gemini-video.cjs','gemini-video-runner.cjs','gemini-desktop-uia.cjs','gemini-desktop-uia.ps1','gemini-desktop-accounts.cjs'].includes(filename)) needsRelaunch = true;
+      if (['main.cjs', 'preload.cjs', 'service-urls.cjs', 'storyboard.cjs','flow-runner.cjs','mp4.cjs','library.cjs','flow-projects.cjs','upscale-runner.cjs','media-quality.cjs','activity-log.cjs','reference-identity.cjs','production.cjs','script-edit.cjs','browser-profiles.cjs','postproduction.cjs','references.cjs','flow-frames.cjs','frame-capture.cjs','visual-constraints.cjs','production-pipeline.cjs','pipeline-steps.cjs','short-film.cjs','short-film-runner.cjs','gemini-image.cjs','image-watermark.cjs','publish-input.cjs','human-pacing.cjs','cdp-file-input.cjs','tiktok-schedule.cjs','tiktok-publisher.cjs','youtube-publisher.cjs','facebook-publisher.cjs','publish-runner.cjs','gemini-script-parser.cjs','video-watermark.cjs','gemini-video.cjs','gemini-video-runner.cjs','gemini-desktop-uia.cjs','gemini-desktop-uia.ps1','gemini-desktop-accounts.cjs','telegram-notify.cjs'].includes(filename)) needsRelaunch = true;
       clearTimeout(reloadTimer);
       reloadTimer = setTimeout(() => {
         if (needsRelaunch) {

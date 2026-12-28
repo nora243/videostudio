@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const { urls } = require('./service-urls.cjs');
+const { setLocalInputFiles, setFileChooserLocalFiles } = require('./cdp-file-input.cjs');
 const {
   makeStopError,
   randomInt,
@@ -140,7 +141,7 @@ async function checkSession(page, { navigate = true } = {}) {
 async function uploadVideoFile(page, videoPath, pacing, { shouldStop, report }) {
   const videoInput = page.locator('input[type="file"][accept*="video" i]').first();
   if (await videoInput.count() > 0) {
-    await videoInput.setInputFiles(videoPath);
+    await setLocalInputFiles(page, videoInput, videoPath);
     return;
   }
   const addBtn = page.locator('[role="button"], button').filter({ hasText: /Thêm video|Add video/i }).first();
@@ -150,7 +151,7 @@ async function uploadVideoFile(page, videoPath, pacing, { shouldStop, report }) 
     page.waitForEvent('filechooser', { timeout: 15000 }),
     humanMoveAndClick(page, addBtn, pacing, { shouldStop, timeout: 10000 })
   ]);
-  await chooser.setFiles(videoPath);
+  await setFileChooserLocalFiles(page, chooser, videoPath);
 }
 
 async function waitForUploadComplete(page, { shouldStop, report, timeoutMs = 10 * 60 * 1000 }) {

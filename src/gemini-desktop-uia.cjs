@@ -54,6 +54,7 @@ function runUiaAction(action, {
   targetEmail,
   saveAsPath,
   useMouseFallback = false,
+  backgroundMode = true,
   timeoutMs = 30000
 } = {}) {
   const args = [
@@ -72,6 +73,7 @@ function runUiaAction(action, {
   if (targetEmail) args.push('-TargetEmail', String(targetEmail));
   if (saveAsPath) args.push('-SaveAsPath', String(saveAsPath));
   if (useMouseFallback) args.push('-UseMouseFallback');
+  if (backgroundMode) args.push('-BackgroundMode');
 
   return new Promise((resolve, reject) => {
     execFile('powershell.exe', args, {
@@ -336,11 +338,14 @@ async function generateGeminiVideoDesktop({
   aspectRatio = '9:16',
   useVideoTool = false,
   taskMode = false,
+  backgroundMode = true,
   reuseThread = false,
   onThreadReady = null,
   timeoutMs = 12 * 60000,
   shouldStop = () => false,
-  report = () => {}
+  report = () => {},
+  _runAction = runUiaAction,
+  _watchDownload = watchDownloadToFile
 }) {
   const cleanPrompt = String(prompt || '').trim();
   if (!cleanPrompt) {
@@ -350,7 +355,7 @@ async function generateGeminiVideoDesktop({
   if (shouldStop()) throw makeError('GEMINI_PAUSED', 'Đã tạm dừng.');
 
   report('connecting', 'Kiểm tra App Gemini Desktop (Windows)…');
-  let status = await runUiaAction('status', { timeoutMs: 15000 });
+  let status = await _runAction('status', { backgroundMode, timeoutMs: 15000 });
   if (!status?.installed) {
     throw makeError('GEMINI_DESKTOP_NOT_FOUND', 'Chưa cài đặt App Gemini Desktop (Windows) trên máy này.', {
       retryable: false,
@@ -366,20 +371,28 @@ async function generateGeminiVideoDesktop({
   if (shouldStop()) throw makeError('GEMINI_PAUSED', 'Đã tạm dừng.');
 
   let needsNewThread = true;
-  if (reuseThread) {
-    const curState = await runUiaAction('poll-state', { timeoutMs: 15000 }).catch(() => null);
-    if (curState?.ok && curState.hasComposer) {
+  let reusedPoll = null;
+  if (taskMode || reuseThread) {
+    const curState = await _runAction('poll-state', { backgroundMode, timeoutMs: 15000 }).catch(() => null);
+    if (curState?.ok && curState.hasComposer && curState.taskModeActive && !curState.stopVisible) {
       needsNewThread = false;
-      report('preparing', `Tiếp tục trong cùng luồng Nhiệm vụ trên App Gemini (${account})…`);
+      reusedPoll = curState;
+      if (typeof onThreadReady === 'function') onThreadReady();
+      report(
+        'preparing',
+        reuseThread
+          ? `Tiếp tục trong cùng luồng Nhiệm vụ trên App Gemini (${account})…`
+          : `Đang ở sẵn trong luồng Nhiệm vụ trên App Gemini — nối tiếp luôn trong luồng này (${account})…`
+      );
     }
   }
 
   if (needsNewThread) {
     report('preparing', `Mở ${taskMode ? 'luồng Nhiệm vụ mới' : 'cuộc trò chuyện mới'} trên App Gemini (${account})…`);
-    let chatRes = await runUiaAction('new-chat', { timeoutMs: 20000 });
+    let chatRes = await _runAction('new-chat', { backgroundMode, timeoutMs: 20000 });
     if (!chatRes?.ok || (!chatRes.cleared && (chatRes.responseCount > 0 || chatRes.downloadCount > 0))) {
       await pause(800);
-      chatRes = await runUiaAction('new-chat', { timeoutMs: 20000 });
+      chatRes = await _runAction('new-chat', { backgroundMode, timeoutMs: 20000 });
       if (!chatRes?.ok) {
         throw makeError('GEMINI_NEW_CHAT_FAILED', chatRes?.error || 'Không mở được cuộc trò chuyện mới trên App Gemini Desktop.', { retryable: true });
       }
@@ -390,7 +403,7 @@ async function generateGeminiVideoDesktop({
     if (taskMode) {
       report('preparing', 'Đang chuyển sang chế độ "Nhiệm vụ" trên App Gemini…');
     }
-    const modeRes = await runUiaAction('select-mode', { mode: modeTarget, timeoutMs: 20000 }).catch(() => null);
+    const modeRes = await _runAction('select-mode', { mode: modeTarget, backgroundMode, timeoutMs: 20000 }).catch(() => null);
     if (taskMode && (!modeRes?.ok || !modeRes?.selected)) {
       throw makeError(
         'GEMINI_TASK_MODE_UNAVAILABLE',
@@ -409,7 +422,7 @@ async function generateGeminiVideoDesktop({
 
   if (useVideoTool) {
     report('preparing', 'Đang bật công cụ Tạo video trên App Gemini…');
-    const toolRes = await runUiaAction('select-video-tool', { aspectRatio, timeoutMs: 20000 }).catch(() => null);
+    const toolRes = await _runAction('select-video-tool', { aspectRatio, backgroundMode, timeoutMs: 20000 }).catch(() => null);
     if (toolRes?.selected) {
       report('preparing', `Đã bật công cụ Tạo video${toolRes.ratioSelected ? ` (${aspectRatio})` : ''}.`);
     } else {
@@ -419,7 +432,7 @@ async function generateGeminiVideoDesktop({
 
   if (shouldStop()) throw makeError('GEMINI_PAUSED', 'Đã tạm dừng.');
 
-  const beforePoll = await runUiaAction('poll-state', { timeoutMs: 15000 }).catch(() => null);
+  const beforePoll = reusedPoll || await _runAction('poll-state', { backgroundMode, timeoutMs: 15000 }).catch(() => null);
   const baseline = {
     responseCount: Number(beforePoll?.responseCount || 0),
     userQueryCount: Number(beforePoll?.userQueryCount || 0),
@@ -437,7 +450,7 @@ async function generateGeminiVideoDesktop({
 
   try {
     report('generating', 'Đang gửi prompt vào App Gemini Desktop…');
-    const submitRes = await runUiaAction('submit-prompt', { promptFile, timeoutMs: 30000 });
+    const submitRes = await _runAction('submit-prompt', { promptFile, backgroundMode, timeoutMs: 30000 });
     if (submitRes?.needsTaskConsent) {
       throw makeError(
         'GEMINI_TASK_CONSENT_REQUIRED',
@@ -470,7 +483,7 @@ async function generateGeminiVideoDesktop({
 
     let poll;
     try {
-      poll = await runUiaAction('poll-state', { timeoutMs: 20000 });
+      poll = await _runAction('poll-state', { backgroundMode, timeoutMs: 20000 });
     } catch {
       continue;
     }
@@ -570,23 +583,25 @@ async function generateGeminiVideoDesktop({
   const dlStart = Date.now();
   const snapshotBefore = snapshotDownloads(downloadsDir);
 
-  const clickRes = await runUiaAction('click-download', {
+  const clickRes = await _runAction('click-download', {
     saveAsPath: rawPath,
     responseId: targetResponseId,
     minDownloadCount,
+    backgroundMode,
     timeoutMs: 25000
   });
   if (!clickRes?.clicked) {
-    await runUiaAction('click-download', {
+    await _runAction('click-download', {
       saveAsPath: rawPath,
       responseId: targetResponseId,
       minDownloadCount,
+      backgroundMode,
       useMouseFallback: true,
       timeoutMs: 25000
     });
   }
 
-  const dlResult = await watchDownloadToFile({
+  const dlResult = await _watchDownload({
     downloadsDir,
     snapshotBefore,
     startedAt: dlStart,
@@ -595,13 +610,14 @@ async function generateGeminiVideoDesktop({
     shouldStop,
     report,
     onCheckSaveDialog: async () => {
-      return runUiaAction('save-dialog', { saveAsPath: rawPath, timeoutMs: 15000 }).catch(() => null);
+      return _runAction('save-dialog', { saveAsPath: rawPath, backgroundMode, timeoutMs: 15000 }).catch(() => null);
     },
     onRetryClick: async () => {
-      await runUiaAction('click-download', {
+      await _runAction('click-download', {
         saveAsPath: rawPath,
         responseId: targetResponseId,
         minDownloadCount,
+        backgroundMode,
         useMouseFallback: true,
         timeoutMs: 25000
       });
@@ -617,35 +633,35 @@ async function generateGeminiVideoDesktop({
   };
 }
 
-async function listDesktopAccounts() {
+async function listDesktopAccounts({ backgroundMode = true } = {}) {
   if (process.platform !== 'win32') return { ok: true, activeAccount: '', accounts: [] };
-  const status = await runUiaAction('status', { timeoutMs: 15000 });
+  const status = await runUiaAction('status', { backgroundMode, timeoutMs: 15000 });
   if (!status?.installed) {
     throw makeError('GEMINI_DESKTOP_NOT_FOUND', 'Chưa cài đặt App Gemini Desktop (Windows).', { retryable: false, profileBlocked: true });
   }
   if (!status.running) await openGeminiDesktop();
-  return runUiaAction('list-accounts', { timeoutMs: 25000 });
+  return runUiaAction('list-accounts', { backgroundMode, timeoutMs: 25000 });
 }
 
-async function switchDesktopAccount(email) {
+async function switchDesktopAccount(email, { backgroundMode = true } = {}) {
   const cleanEmail = String(email || '').trim().toLowerCase();
   if (!cleanEmail) throw makeError('GEMINI_INVALID_ACCOUNT', 'Email tài khoản không hợp lệ.');
-  const status = await runUiaAction('status', { timeoutMs: 15000 });
+  const status = await runUiaAction('status', { backgroundMode, timeoutMs: 15000 });
   if (!status?.installed) {
     throw makeError('GEMINI_DESKTOP_NOT_FOUND', 'Chưa cài đặt App Gemini Desktop (Windows).', { retryable: false, profileBlocked: true });
   }
   if (!status.running) await openGeminiDesktop();
-  return runUiaAction('switch-account', { targetEmail: cleanEmail, timeoutMs: 30000 });
+  return runUiaAction('switch-account', { targetEmail: cleanEmail, backgroundMode, timeoutMs: 30000 });
 }
 
-async function readDesktopUsage() {
+async function readDesktopUsage({ backgroundMode = true } = {}) {
   if (process.platform !== 'win32') return { ok: true, found: false };
-  const status = await runUiaAction('status', { timeoutMs: 15000 });
+  const status = await runUiaAction('status', { backgroundMode, timeoutMs: 15000 });
   if (!status?.installed) {
     throw makeError('GEMINI_DESKTOP_NOT_FOUND', 'Chưa cài đặt App Gemini Desktop (Windows).', { retryable: false, profileBlocked: true });
   }
   if (!status.running) await openGeminiDesktop();
-  return runUiaAction('read-usage', { timeoutMs: 25000 });
+  return runUiaAction('read-usage', { backgroundMode, timeoutMs: 25000 });
 }
 
 module.exports = {

@@ -24,7 +24,8 @@ const {
   pickNextDesktopAccount,
   earliestResetInfo
 } = require('./gemini-desktop-accounts.cjs');
-const { WatermarkQueue, removeVideoWatermarkFile } = require('./video-watermark.cjs');
+const { WatermarkQueue, removeVideoWatermarkFile, trimVideoFile } = require('./video-watermark.cjs');
+const { sendTelegramMessage, formatGeminiRunNotification } = require('./telegram-notify.cjs');
 const { inspectMp4 } = require('./mp4.cjs');
 
 const atomic = (file, data) => {
@@ -53,6 +54,46 @@ function defaultProfileSelection(profiles) {
   return preferred ? [preferred.id] : [profiles[0].id];
 }
 
+function snapTrimSeconds(sec) {
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.abs(n - Math.round(n)) <= 0.15 ? Math.round(n) : n;
+}
+
+function computeTrimStartSeconds({ usingExtendPrompt = false, rawDuration = 0, expectedSingleDuration = 10, extendChain = null } = {}) {
+  const rawDur = Number(rawDuration);
+  if (!Number.isFinite(rawDur) || rawDur <= 0) {
+    return { trimStartSeconds: 0, didExtend: false, unexpectedExtend: false };
+  }
+  const chainDur = Number(extendChain?.rawDuration || 0);
+
+  if (usingExtendPrompt && chainDur > 0) {
+    if (rawDur >= chainDur + 3.5) {
+      return {
+        trimStartSeconds: snapTrimSeconds(chainDur),
+        didExtend: true,
+        unexpectedExtend: false
+      };
+    }
+    return { trimStartSeconds: 0, didExtend: false, unexpectedExtend: false };
+  }
+
+  const single = Math.max(4, Number(expectedSingleDuration) || 10);
+  if (chainDur > 0 && rawDur >= Math.max(single * 1.55, chainDur + 4.0)) {
+    const cut = snapTrimSeconds(chainDur);
+    if (rawDur - cut >= 3.0) {
+      return { trimStartSeconds: cut, didExtend: false, unexpectedExtend: true };
+    }
+  } else if (rawDur >= single * 1.65) {
+    const cut = snapTrimSeconds(rawDur - single);
+    if (cut >= 3.0 && rawDur - cut >= 3.0) {
+      return { trimStartSeconds: cut, didExtend: false, unexpectedExtend: true };
+    }
+  }
+
+  return { trimStartSeconds: 0, didExtend: false, unexpectedExtend: false };
+}
+
 class GeminiVideoRunner {
   constructor({
     root,
@@ -65,6 +106,8 @@ class GeminiVideoRunner {
     switchDesktopAccount = defaultSwitchDesktopAccount,
     readDesktopUsage = defaultReadDesktopUsage,
     cleanWatermark = removeVideoWatermarkFile,
+    trimVideo = trimVideoFile,
+    sendTelegram = sendTelegramMessage,
     log = () => {},
     defaultScriptsDir = DEFAULT_SCRIPTS_DIR,
     defaultOutputsDir = DEFAULT_OUTPUTS_DIR,
@@ -81,6 +124,8 @@ class GeminiVideoRunner {
       switchDesktopAccount,
       readDesktopUsage,
       cleanWatermark,
+      trimVideo,
+      sendTelegram,
       log,
       defaultScriptsDir,
       defaultOutputsDir,
@@ -97,6 +142,7 @@ class GeminiVideoRunner {
     this.desktopAccounts = [];
     this.events = [];
     this.tasks = [];
+    this._runStartedAt = 0;
     this.config = {
       scriptsDir: defaultScriptsDir,
       outputsDir: defaultOutputsDir,
@@ -104,10 +150,15 @@ class GeminiVideoRunner {
       executionMode: 'browser',
       desktopUseVideoTool: false,
       desktopTaskMode: false,
+      desktopExtendContinuity: true,
+      desktopBackgroundMode: true,
       desktopAutoRotateAccounts: true,
       removeWatermark: true,
       skipExisting: true,
       useVideoTool: true,
+      telegramEnabled: false,
+      telegramBotToken: '',
+      telegramChatId: '',
       maxRetries: 1,
       timeoutMinutes: 12
     };
@@ -259,8 +310,14 @@ class GeminiVideoRunner {
       }
       this.config.desktopTaskMode = next;
     }
-    for (const key of ['removeWatermark', 'skipExisting', 'useVideoTool', 'desktopUseVideoTool', 'desktopAutoRotateAccounts']) {
+    for (const key of ['removeWatermark', 'skipExisting', 'useVideoTool', 'desktopUseVideoTool', 'desktopExtendContinuity', 'desktopBackgroundMode', 'desktopAutoRotateAccounts', 'telegramEnabled']) {
       if (patch[key] !== undefined) this.config[key] = Boolean(patch[key]);
+    }
+    if (patch.telegramBotToken !== undefined) {
+      this.config.telegramBotToken = String(patch.telegramBotToken || '').trim();
+    }
+    if (patch.telegramChatId !== undefined) {
+      this.config.telegramChatId = String(patch.telegramChatId || '').trim();
     }
     if (patch.maxRetries !== undefined) {
       const n = Number(patch.maxRetries);
@@ -337,6 +394,11 @@ class GeminiVideoRunner {
         sceneTitle: scene.title,
         duration: scene.duration,
         prompt: scene.prompt,
+        extendFromPrev: Boolean(scene.extendFromPrev),
+        prevSceneId: scene.prevSceneId || null,
+        extendPrompt: scene.extendPrompt || null,
+        extendedFromSceneId: null,
+        trimmedStartSec: 0,
         outputDir: parsed.outputDir,
         outputFile: scene.outputFile,
         status: 'queued',
@@ -389,6 +451,7 @@ class GeminiVideoRunner {
 
     this.busy = true;
     this.pauseRequested = false;
+    this._runStartedAt = Date.now();
     this.status = 'running';
     this.profileStates = {};
     for (const p of selectedProfiles) {
@@ -417,9 +480,10 @@ class GeminiVideoRunner {
     this.save();
 
     this.completion = this._execute(selectedProfiles)
-      .catch(err => {
+      .catch(async err => {
         this.status = 'paused';
         this.event('error', `Lỗi điều phối hàng đợi: ${err.message}`);
+        await this._notifyTelegram('stopped_error', `Lỗi điều phối hàng đợi: ${err.message}`);
       })
       .finally(() => {
         this.busy = false;
@@ -429,11 +493,62 @@ class GeminiVideoRunner {
     return this.snapshot();
   }
 
+  async _notifyTelegram(outcome, reason = '') {
+    if (!this.config.telegramEnabled || !this.config.telegramBotToken || !this.config.telegramChatId) {
+      return { sent: false, skipped: true };
+    }
+    try {
+      const snap = this.snapshot();
+      const elapsedSec = this._runStartedAt > 0 ? Math.round((Date.now() - this._runStartedAt) / 1000) : 0;
+      const text = formatGeminiRunNotification({
+        outcome,
+        executionMode: this.config.executionMode,
+        desktopTaskMode: Boolean(this.config.desktopTaskMode),
+        metrics: snap.metrics,
+        tasks: this.tasks,
+        profileStates: this.profileStates,
+        reason,
+        elapsedSec,
+        outputsDir: this.config.outputsDir
+      });
+      const res = await this.sendTelegram({
+        botToken: this.config.telegramBotToken,
+        chatId: this.config.telegramChatId,
+        text
+      });
+      this.event('info', 'Đã gửi thông báo qua Telegram.');
+      return { sent: true, messageId: res?.messageId ?? null };
+    } catch (err) {
+      this.event('warning', `Không gửi được thông báo Telegram: ${err.message}`);
+      return { sent: false, error: err.message };
+    }
+  }
+
+  async testTelegramNotification() {
+    if (!this.config.telegramBotToken || !this.config.telegramChatId) {
+      throw new Error('Hãy nhập đầy đủ Telegram Bot Token và Chat ID trước khi gửi thử.');
+    }
+    const text = [
+      '🔔 Video Studio · Kết nối Telegram thành công!',
+      'Bạn sẽ nhận được thông báo khi tạo xong hết các cảnh hoặc khi có lỗi khiến tool bị dừng.'
+    ].join('\n');
+    const res = await this.sendTelegram({
+      botToken: this.config.telegramBotToken,
+      chatId: this.config.telegramChatId,
+      text
+    });
+    this.event('info', 'Đã gửi tin nhắn kiểm tra Telegram thành công.');
+    return { ok: true, messageId: res?.messageId ?? null };
+  }
+
   async _execute(selectedProfiles) {
+    const workerErrors = [];
     const results = await Promise.allSettled(selectedProfiles.map(p => this.worker(p)));
     for (const res of results) {
       if (res.status === 'rejected') {
-        this.event('error', `Worker gặp lỗi không mong muốn: ${res.reason?.message || res.reason}`);
+        const msg = res.reason?.message || String(res.reason);
+        workerErrors.push(msg);
+        this.event('error', `Worker gặp lỗi không mong muốn: ${msg}`);
       }
     }
 
@@ -442,16 +557,21 @@ class GeminiVideoRunner {
     if (this.pauseRequested || hasPending) {
       this.status = 'paused';
       if (!this.pauseRequested && hasPending) {
+        const stateReason = Object.values(this.profileStates || {}).map(s => s?.error).filter(Boolean).join('; ');
+        const stopReason = stateReason || workerErrors[0] || 'Tất cả profile/tài khoản đã chọn đều tạm ngưng (hết hạn mức hoặc cần đăng nhập lại).';
         this.event('warning', 'Đã dừng: tất cả profile đã chọn đều tạm ngưng (hết lượt hoặc cần đăng nhập lại).');
+        await this._notifyTelegram('stopped_error', stopReason);
       } else {
         this.event('info', 'Đã tạm dừng hàng đợi Gemini Video.');
       }
     } else if (hasErrors) {
       this.status = 'completed_with_errors';
       this.event('warning', 'Hoàn tất hàng đợi (có một số phân cảnh lỗi hoặc bị bỏ qua).');
+      await this._notifyTelegram('completed_with_errors');
     } else {
       this.status = 'completed';
       this.event('info', 'Đã hoàn tất toàn bộ phân cảnh trong hàng đợi!');
+      await this._notifyTelegram('completed');
     }
   }
 
@@ -512,7 +632,8 @@ class GeminiVideoRunner {
     if (this.busy) {
       throw new Error('Không thể quét/đọc hạn mức khi hàng đợi đang chạy.');
     }
-    const listRes = await this.listDesktopAccounts();
+    const backgroundMode = this.config.desktopBackgroundMode !== false;
+    const listRes = await this.listDesktopAccounts({ backgroundMode });
     if (!listRes?.ok) {
       throw new Error(listRes?.error || 'Không lấy được danh sách tài khoản trên App Gemini Desktop.');
     }
@@ -532,14 +653,14 @@ class GeminiVideoRunner {
 
       for (const acc of targets) {
         if (!acc.active) {
-          const sw = await this.switchDesktopAccount(acc.email);
+          const sw = await this.switchDesktopAccount(acc.email, { backgroundMode });
           if (sw?.switched) {
             this._setActiveDesktopAccount(acc.email);
           } else {
             continue;
           }
         }
-        const usageRes = await this.readDesktopUsage().catch(() => null);
+        const usageRes = await this.readDesktopUsage({ backgroundMode }).catch(() => null);
         if (usageRes?.ok && usageRes?.found) {
           this._applyUsageToAccount(acc.email, usageRes);
         }
@@ -548,7 +669,7 @@ class GeminiVideoRunner {
       if (!targetEmail && originalActive) {
         const currentActive = this.desktopAccounts.find(a => a.active)?.email;
         if (currentActive && currentActive !== originalActive) {
-          const back = await this.switchDesktopAccount(originalActive).catch(() => null);
+          const back = await this.switchDesktopAccount(originalActive, { backgroundMode }).catch(() => null);
           if (back?.switched) this._setActiveDesktopAccount(originalActive);
         }
       }
@@ -573,7 +694,8 @@ class GeminiVideoRunner {
     }
     const key = String(email || '').toLowerCase().trim();
     if (!key) throw new Error('Email tài khoản không hợp lệ.');
-    const sw = await this.switchDesktopAccount(key);
+    const backgroundMode = this.config.desktopBackgroundMode !== false;
+    const sw = await this.switchDesktopAccount(key, { backgroundMode });
     if (!sw?.ok || !sw?.switched) {
       throw new Error(sw?.error || `Không chuyển được sang tài khoản ${key}.`);
     }
@@ -581,7 +703,7 @@ class GeminiVideoRunner {
     this.desktopAccounts = mergeDesktopAccounts(this.desktopAccounts, [{ ...parsed, email: key }], key);
     this._setActiveDesktopAccount(key);
     if (readUsage) {
-      const usageRes = await this.readDesktopUsage().catch(() => null);
+      const usageRes = await this.readDesktopUsage({ backgroundMode }).catch(() => null);
       if (usageRes?.ok && usageRes?.found) {
         this._applyUsageToAccount(key, usageRes);
       }
@@ -601,6 +723,7 @@ class GeminiVideoRunner {
     };
     this.profileStates[profile.id] = pState;
     let desktopThreadReady = false;
+    let extendChain = null;
     const exhaustedEmailsThisRun = new Set();
     let currentDesktopEmail = null;
     if (profile.isDesktop && this.desktopAccounts.length > 0) {
@@ -622,11 +745,12 @@ class GeminiVideoRunner {
       }
       if (this.config.desktopAutoRotateAccounts && currentDesktopEmail !== chosen.email) {
         this.event('info', `Tài khoản hiện tại không khả dụng — chuyển sang ${chosen.email}…`, { profileId: profile.id });
-        const sw = await this.switchDesktopAccount(chosen.email).catch(() => null);
+        const sw = await this.switchDesktopAccount(chosen.email, { backgroundMode: this.config.desktopBackgroundMode !== false }).catch(() => null);
         if (sw?.ok && sw?.switched) {
           this._setActiveDesktopAccount(chosen.email);
           currentDesktopEmail = chosen.email;
           desktopThreadReady = false;
+          extendChain = null;
         }
       }
     }
@@ -668,13 +792,32 @@ class GeminiVideoRunner {
           this.event('info', `[${task.scriptStem}/${task.sceneId}] Đã có file hợp lệ trên máy — bỏ qua.`, {
             taskId: task.id, profileId: profile.id, sceneId: task.sceneId
           });
+          extendChain = null;
           continue;
         }
       }
 
       const maxAttempts = 1 + (Number(this.config.maxRetries) || 0);
       let blockedProfile = false;
-      let activePrompt = task.prompt;
+      const canExtend = Boolean(
+        profile.isDesktop &&
+        this.config.desktopTaskMode &&
+        this.config.desktopExtendContinuity !== false &&
+        desktopThreadReady &&
+        task.extendFromPrev &&
+        task.extendPrompt &&
+        !task.manualPrompt &&
+        extendChain &&
+        extendChain.scriptPath === task.scriptPath &&
+        extendChain.sceneId === task.prevSceneId &&
+        extendChain.extendCount < 1
+      );
+      if (profile.isDesktop && this.config.desktopTaskMode && this.config.desktopExtendContinuity !== false && task.extendFromPrev && !canExtend) {
+        this.event('info', `[${task.scriptStem}/${task.sceneId}] Không thể Extend từ ${task.prevSceneId || 'cảnh trước'} (cảnh trước chưa chạy liền kề hoặc đã đạt giới hạn 1 lần nối) — tạo clip độc lập.`, {
+          taskId: task.id, profileId: profile.id, sceneId: task.sceneId
+        });
+      }
+      let activePrompt = canExtend ? task.extendPrompt : task.prompt;
       let usedSoftenedPrompt = false;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -712,7 +855,7 @@ class GeminiVideoRunner {
           let genResult;
           if (profile.isDesktop) {
             const taskMode = Boolean(this.config.desktopTaskMode);
-            this.event('info', `[${task.scriptStem}/${task.sceneId}] Chạy trên App Gemini Desktop${taskMode ? ' (Nhiệm vụ)' : ''} (lần ${attempt}/${maxAttempts})…`, {
+            this.event('info', `[${task.scriptStem}/${task.sceneId}] Chạy trên App Gemini Desktop${taskMode ? (canExtend ? ` (Nhiệm vụ · Extend từ ${extendChain.sceneId})` : ' (Nhiệm vụ)') : ''} (lần ${attempt}/${maxAttempts})…`, {
               taskId: task.id, profileId: profile.id, sceneId: task.sceneId
             });
             genResult = await this.generateDesktopVideo({
@@ -721,6 +864,7 @@ class GeminiVideoRunner {
               aspectRatio: task.aspectRatio || '9:16',
               useVideoTool: Boolean(this.config.desktopUseVideoTool),
               taskMode,
+              backgroundMode: this.config.desktopBackgroundMode !== false,
               reuseThread: Boolean(taskMode && desktopThreadReady),
               onThreadReady: () => { desktopThreadReady = true; },
               timeoutMs: (Number(this.config.timeoutMinutes) || 12) * 60000,
@@ -757,6 +901,30 @@ class GeminiVideoRunner {
 
           fs.mkdirSync(task.outputDir, { recursive: true });
 
+          const rawDur = Number(genResult?.metadata?.duration || 0) || Number(isValidMp4(rawPath)?.duration || 0);
+          const { trimStartSeconds, didExtend, unexpectedExtend } = profile.isDesktop
+            ? computeTrimStartSeconds({
+              usingExtendPrompt: canExtend,
+              rawDuration: rawDur,
+              expectedSingleDuration: task.duration || 10,
+              extendChain
+            })
+            : { trimStartSeconds: 0, didExtend: false, unexpectedExtend: false };
+
+          if (didExtend) {
+            this.event('info', `[${task.scriptStem}/${task.sceneId}] Gemini đã Extend thành ${rawDur.toFixed(1)}s — tự động cắt bỏ ${trimStartSeconds.toFixed(1)}s đầu trùng lặp để lấy đúng phần nối mới.`, {
+              taskId: task.id, profileId: profile.id, sceneId: task.sceneId
+            });
+          } else if (unexpectedExtend) {
+            this.event('warning', `[${task.scriptStem}/${task.sceneId}] Phát hiện Gemini tự Extend ngoài ý muốn (${rawDur.toFixed(1)}s) — tự động cắt bỏ ${trimStartSeconds.toFixed(1)}s đầu trùng lặp.`, {
+              taskId: task.id, profileId: profile.id, sceneId: task.sceneId
+            });
+          } else if (canExtend) {
+            this.event('info', `[${task.scriptStem}/${task.sceneId}] Gemini tạo clip độc lập mới (${rawDur.toFixed(1)}s) thay vì Extend — giữ nguyên toàn bộ video.`, {
+              taskId: task.id, profileId: profile.id, sceneId: task.sceneId
+            });
+          }
+
           if (this.config.removeWatermark) {
             task.stage = 'watermark';
             pState.stage = 'watermark';
@@ -770,13 +938,14 @@ class GeminiVideoRunner {
                 stopErr.code = task.skipRequested ? 'GEMINI_SKIPPED' : 'GEMINI_PAUSED';
                 throw stopErr;
               }
-              this.event('info', `[${task.scriptStem}/${task.sceneId}] Đang xóa watermark video…`, {
+              this.event('info', `[${task.scriptStem}/${task.sceneId}] Đang ${trimStartSeconds > 0 ? `cắt bỏ ${trimStartSeconds.toFixed(1)}s đầu & ` : ''}xóa watermark video…`, {
                 taskId: task.id, profileId: profile.id, sceneId: task.sceneId, stage: 'watermark'
               });
               return this.cleanWatermark({
                 inputFile: rawPath,
                 outputFile: task.outputFile,
                 executable: this.executable,
+                trimStartSeconds,
                 onProgress: p => {
                   task.progress = p;
                   this.scheduleSave();
@@ -786,6 +955,32 @@ class GeminiVideoRunner {
             });
             task.metadata = cleanResult?.metadata || genResult?.metadata || null;
             task.watermarkReport = cleanResult?.report || null;
+          } else if (trimStartSeconds > 0) {
+            task.stage = 'saving';
+            pState.stage = 'saving';
+            task.progress = 0;
+            const trimResult = await this.watermarkQueue.enqueue(async () => {
+              if (shouldStop()) {
+                const stopErr = new Error(task.skipRequested ? 'Đã bỏ qua phân cảnh.' : 'Đã tạm dừng.');
+                stopErr.code = task.skipRequested ? 'GEMINI_SKIPPED' : 'GEMINI_PAUSED';
+                throw stopErr;
+              }
+              this.event('info', `[${task.scriptStem}/${task.sceneId}] Đang cắt bỏ ${trimStartSeconds.toFixed(1)}s đầu trùng lặp…`, {
+                taskId: task.id, profileId: profile.id, sceneId: task.sceneId, stage: 'saving'
+              });
+              return this.trimVideo({
+                inputFile: rawPath,
+                outputFile: task.outputFile,
+                executable: this.executable,
+                trimStartSeconds,
+                onProgress: p => {
+                  task.progress = p;
+                  this.scheduleSave();
+                },
+                shouldStop
+              });
+            });
+            task.metadata = trimResult?.metadata || isValidMp4(task.outputFile);
           } else {
             task.stage = 'saving';
             pState.stage = 'saving';
@@ -793,6 +988,35 @@ class GeminiVideoRunner {
             await fs.promises.copyFile(rawPath, partFile);
             fs.renameSync(partFile, task.outputFile);
             task.metadata = genResult?.metadata || isValidMp4(task.outputFile);
+          }
+
+          task.extendedFromSceneId = didExtend ? extendChain.sceneId : null;
+          task.trimmedStartSec = trimStartSeconds;
+          if (profile.isDesktop && this.config.desktopTaskMode) {
+            if (didExtend) {
+              extendChain = {
+                scriptPath: task.scriptPath,
+                sceneId: task.sceneId,
+                rawDuration: rawDur,
+                extendCount: extendChain.extendCount + 1
+              };
+            } else if (unexpectedExtend) {
+              extendChain = {
+                scriptPath: task.scriptPath,
+                sceneId: task.sceneId,
+                rawDuration: rawDur,
+                extendCount: 1
+              };
+            } else {
+              extendChain = {
+                scriptPath: task.scriptPath,
+                sceneId: task.sceneId,
+                rawDuration: rawDur || Number(task.duration) || 10,
+                extendCount: 0
+              };
+            }
+          } else {
+            extendChain = null;
           }
 
           task.status = 'completed';
@@ -812,6 +1036,7 @@ class GeminiVideoRunner {
           if (err?.conversationUrl) task.conversationUrl = err.conversationUrl;
 
           if (task.skipRequested || err?.code === 'GEMINI_SKIPPED') {
+            extendChain = null;
             task.status = 'skipped';
             task.stage = 'skipped';
             task.error = 'Đã bỏ qua theo yêu cầu.';
@@ -823,6 +1048,7 @@ class GeminiVideoRunner {
           }
 
           if (this.pauseRequested || err?.code === 'GEMINI_PAUSED') {
+            extendChain = null;
             task.status = 'interrupted';
             task.stage = 'paused';
             task.error = 'Đã tạm dừng.';
@@ -839,7 +1065,7 @@ class GeminiVideoRunner {
 
               let resetNote = '';
               try {
-                const usageRes = await this.readDesktopUsage();
+                const usageRes = await this.readDesktopUsage({ backgroundMode: this.config.desktopBackgroundMode !== false });
                 if (usageRes?.ok) {
                   const accParsed = parseAccountLabel(usageRes.account || oldEmail);
                   const targetEmail = accParsed.email || oldEmail;
@@ -881,11 +1107,12 @@ class GeminiVideoRunner {
                   this.event('warning', `[Desktop] Tài khoản ${oldEmail || 'hiện tại'} đã đạt hạn mức${resetNote}. Không thử lại — chuyển sang ${nextAcc.email}…`, {
                     taskId: task.id, profileId: profile.id, sceneId: task.sceneId, code: err.code
                   });
-                  const sw = await this.switchDesktopAccount(nextAcc.email).catch(e => ({ ok: false, error: e.message }));
+                  const sw = await this.switchDesktopAccount(nextAcc.email, { backgroundMode: this.config.desktopBackgroundMode !== false }).catch(e => ({ ok: false, error: e.message }));
                   if (sw?.ok && sw?.switched) {
                     this._setActiveDesktopAccount(nextAcc.email);
                     currentDesktopEmail = nextAcc.email;
                     desktopThreadReady = false;
+                    extendChain = null;
                     pState.status = 'running';
                     pState.stage = 'preparing';
                     this.save();
@@ -932,6 +1159,7 @@ class GeminiVideoRunner {
 
           const canRetry = err?.retryable !== false && attempt < maxAttempts && !(err?.softenPrompt && usedSoftenedPrompt);
           if (!canRetry) {
+            extendChain = null;
             task.status = 'failed';
             task.stage = 'failed';
             task.error = err.message || String(err);
@@ -1041,6 +1269,8 @@ class GeminiVideoRunner {
     const next = String(prompt ?? '').trim();
     if (!next) throw new Error('Prompt không được để trống.');
     task.prompt = next;
+    task.extendPrompt = null;
+    task.manualPrompt = true;
     delete task.softenedPrompt;
     this.event('info', `[${task.scriptStem}/${task.sceneId}] Đã cập nhật prompt thủ công.`);
     this.save();
@@ -1074,5 +1304,6 @@ class GeminiVideoRunner {
 
 module.exports = {
   GeminiVideoRunner,
-  defaultProfileSelection
+  defaultProfileSelection,
+  computeTrimStartSeconds
 };
