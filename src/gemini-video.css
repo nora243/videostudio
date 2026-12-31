@@ -380,8 +380,10 @@ body[data-view="geminivideo"] main > :not(header):not(#geminivideo-section):not(
   display: flex;
   flex-direction: column;
   gap: 3px;
-  max-height: 132px;
+  min-height: 100px;
+  max-height: 300px;
   overflow-y: auto;
+  resize: vertical;
   border: 1px solid #243044;
   border-radius: 7px;
   padding: 4px;
@@ -438,8 +440,10 @@ body[data-view="geminivideo"] main > :not(header):not(#geminivideo-section):not(
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 220px;
+  min-height: 110px;
+  max-height: 400px;
   overflow-y: auto;
+  resize: vertical;
   border: 1px solid #243044;
   border-radius: 7px;
   padding: 5px;
@@ -470,15 +474,18 @@ body[data-view="geminivideo"] main > :not(header):not(#geminivideo-section):not(
   background: #1d293d;
   color: #9bb1cf;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .gv-count-badge.is-done { background: rgba(34, 197, 94, 0.16); color: #6ee7b7; }
+.gv-count-badge.is-missing { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
 
 .gv-scene-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 220px;
+  max-height: 300px;
   overflow-y: auto;
+  resize: vertical;
   border: 1px solid #243044;
   border-radius: 7px;
   padding: 5px;

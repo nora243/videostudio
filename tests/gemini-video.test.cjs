@@ -7,6 +7,7 @@ const path = require('node:path');
 const {
   sanitizePathSegment,
   listScriptFolders,
+  summarizeScriptFolders,
   parseScriptFile,
   scanScriptsDirectory
 } = require('../src/gemini-script-parser.cjs');
@@ -1534,4 +1535,87 @@ test('GeminiVideoRunner persists normalized selectedScriptFolders across reload'
 
   const reopened = new GeminiVideoRunner({ root, getProfiles: () => [] });
   assert.deepEqual(reopened.config.selectedScriptFolders, ['SUB_A', 'NESTED/CHILD']);
+});
+
+test('summarizeScriptFolders counts missing episodes accurately and invalidates cache on file edit', async t => {
+  const dir = makeTempDir(t);
+  const scriptsDir = path.join(dir, 'kich-ban');
+  const outputsDir = path.join(dir, 'outputs');
+  fs.mkdirSync(path.join(scriptsDir, 'SUB_A'), { recursive: true });
+  fs.mkdirSync(path.join(scriptsDir, 'SUB_B'), { recursive: true });
+  fs.mkdirSync(path.join(scriptsDir, 'NESTED', 'CHILD'), { recursive: true });
+
+  // Root valid script with 1 scene (missing outputDir initially)
+  fs.writeFileSync(path.join(scriptsDir, 'root_01.json'), JSON.stringify({
+    project: { title: 'Root 01' },
+    shots: [{ id: 'R01', title: 'One', prompt: { summary: 'R' } }]
+  }));
+
+  // SUB_A: 2 valid scripts (a_01 has 1/2 scenes, a_02 has 1/1 scene) + 1 broken JSON
+  const a01Path = path.join(scriptsDir, 'SUB_A', 'a_01.json');
+  fs.writeFileSync(a01Path, JSON.stringify({
+    project: { title: 'A 01' },
+    shots: [
+      { id: 'A01', title: 'One', prompt: { summary: '1' } },
+      { id: 'A02', title: 'Two', prompt: { summary: '2' } }
+    ]
+  }));
+  fs.writeFileSync(path.join(scriptsDir, 'SUB_A', 'a_02.json'), JSON.stringify({
+    project: { title: 'A 02' },
+    shots: [{ id: 'B01', title: 'One', prompt: { summary: '1' } }]
+  }));
+  fs.writeFileSync(path.join(scriptsDir, 'SUB_A', 'broken.json'), '{bad json');
+  makeFakeMp4(path.join(outputsDir, 'a_01', 'A01.mp4'));
+  makeFakeMp4(path.join(outputsDir, 'a_02', 'B01.mp4'));
+
+  // SUB_B: only a broken JSON
+  fs.writeFileSync(path.join(scriptsDir, 'SUB_B', 'broken.json'), '{not json');
+
+  // NESTED/CHILD: 1 script with all scenes complete
+  fs.writeFileSync(path.join(scriptsDir, 'NESTED', 'CHILD', 'c_01.json'), JSON.stringify({
+    project: { title: 'Child 01' },
+    shots: [{ id: 'C01', title: 'One', prompt: { summary: '1' } }]
+  }));
+  makeFakeMp4(path.join(outputsDir, 'c_01', 'C01.mp4'));
+
+  const res1 = await summarizeScriptFolders(scriptsDir, outputsDir, {
+    folders: ['Gốc', 'SUB_A', 'SUB_B', 'NESTED\\CHILD', '../']
+  });
+  assert.deepEqual(res1.stats, {
+    'Gốc': { incompleteEpisodes: 1, totalValidEpisodes: 1, missingScenes: 1, totalScenes: 1 },
+    'SUB_A': { incompleteEpisodes: 1, totalValidEpisodes: 2, missingScenes: 1, totalScenes: 3 },
+    'SUB_B': { incompleteEpisodes: 0, totalValidEpisodes: 0, missingScenes: 0, totalScenes: 0 },
+    'NESTED/CHILD': { incompleteEpisodes: 0, totalValidEpisodes: 1, missingScenes: 0, totalScenes: 1 }
+  });
+
+  // Adding the missing mp4 flips SUB_A incompleteEpisodes from 1 -> 0
+  makeFakeMp4(path.join(outputsDir, 'a_01', 'A02.mp4'));
+  const res2 = await summarizeScriptFolders(scriptsDir, outputsDir, { folders: ['SUB_A'] });
+  assert.deepEqual(res2.stats.SUB_A, {
+    incompleteEpisodes: 0,
+    totalValidEpisodes: 2,
+    missingScenes: 0,
+    totalScenes: 3
+  });
+
+  // Editing a_01.json to add a new scene invalidates cache and flips incompleteEpisodes back to 1
+  const updatedJson = JSON.stringify({
+    project: { title: 'A 01' },
+    shots: [
+      { id: 'A01', title: 'One', prompt: { summary: '1' } },
+      { id: 'A02', title: 'Two', prompt: { summary: '2' } },
+      { id: 'A03', title: 'Three', prompt: { summary: '3' } }
+    ]
+  });
+  fs.writeFileSync(a01Path, updatedJson);
+  const bumpTime = new Date(Date.now() + 2000);
+  fs.utimesSync(a01Path, bumpTime, bumpTime);
+
+  const res3 = await summarizeScriptFolders(scriptsDir, outputsDir, { folders: ['SUB_A'] });
+  assert.deepEqual(res3.stats.SUB_A, {
+    incompleteEpisodes: 1,
+    totalValidEpisodes: 2,
+    missingScenes: 1,
+    totalScenes: 4
+  });
 });

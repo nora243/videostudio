@@ -1550,6 +1550,10 @@
   background: #d1fae5;
   color: #047857;
 }
+:root[data-theme="light"] .gv-count-badge.is-missing {
+  background: #fef3c7;
+  color: #92400e;
+}
 :root[data-theme="light"] .gv-warning-note {
   color: #a16207;
 }

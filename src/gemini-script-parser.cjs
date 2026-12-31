@@ -514,6 +514,163 @@ function scanScriptsDirectory(scriptsRoot = DEFAULT_SCRIPTS_DIR, outputsRoot = D
   return result;
 }
 
+const SCRIPT_SCENE_META_CACHE_MAX = 5000;
+const scriptSceneMetaCache = new Map();
+
+function normFsKey(name) {
+  return process.platform === 'win32' ? String(name).toLowerCase() : String(name);
+}
+
+function extractSceneOutputFilenames(raw) {
+  const detected = detectFormat(raw);
+  if (!detected) return null;
+  const seenIds = new Set();
+  const files = [];
+  for (let idx = 0; idx < detected.list.length; idx++) {
+    const entry = detected.list[idx];
+    const rawId = entry?.id !== undefined && entry?.id !== null && String(entry.id).trim() !== ''
+      ? String(entry.id).trim()
+      : `SCENE_${String(idx + 1).padStart(2, '0')}`;
+    let id = rawId;
+    if (seenIds.has(id)) id = `${rawId}_${idx + 1}`;
+    seenIds.add(id);
+    files.push(normFsKey(sanitizePathSegment(String(id), 'scene') + '.mp4'));
+  }
+  return files;
+}
+
+async function getCachedSceneOutputFilenames(filePath) {
+  let st;
+  try {
+    st = await fs.promises.stat(filePath);
+  } catch {
+    scriptSceneMetaCache.delete(filePath);
+    return null;
+  }
+  if (!st.isFile()) return null;
+  const cached = scriptSceneMetaCache.get(filePath);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+    return cached.sceneFiles;
+  }
+  let sceneFiles = null;
+  try {
+    const text = (await fs.promises.readFile(filePath, 'utf8')).replace(/^\uFEFF/, '');
+    const raw = JSON.parse(text);
+    sceneFiles = extractSceneOutputFilenames(raw);
+  } catch {
+    sceneFiles = null;
+  }
+  if (scriptSceneMetaCache.size >= SCRIPT_SCENE_META_CACHE_MAX) {
+    const oldestKey = scriptSceneMetaCache.keys().next().value;
+    if (oldestKey !== undefined) scriptSceneMetaCache.delete(oldestKey);
+  }
+  scriptSceneMetaCache.set(filePath, {
+    mtimeMs: st.mtimeMs,
+    size: st.size,
+    sceneFiles
+  });
+  return sceneFiles;
+}
+
+async function getExistingValidMp4Set(outputDir, outputDirCache) {
+  const key = normFsKey(outputDir);
+  if (outputDirCache.has(key)) return outputDirCache.get(key);
+  const validSet = new Set();
+  try {
+    const entries = await fs.promises.readdir(outputDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.mp4')) continue;
+      try {
+        const st = await fs.promises.stat(path.join(outputDir, entry.name));
+        if (st.isFile() && st.size > 1000) validSet.add(normFsKey(entry.name));
+      } catch {}
+    }
+  } catch {}
+  outputDirCache.set(key, validSet);
+  return validSet;
+}
+
+async function summarizeScriptFolders(scriptsRoot = DEFAULT_SCRIPTS_DIR, outputsRoot = DEFAULT_OUTPUTS_DIR, options = {}) {
+  const resolvedScripts = path.resolve(String(scriptsRoot || DEFAULT_SCRIPTS_DIR));
+  const resolvedOutputs = path.resolve(String(outputsRoot || DEFAULT_OUTPUTS_DIR));
+  if (!fs.existsSync(resolvedScripts)) {
+    return {
+      scriptsDir: resolvedScripts,
+      outputsDir: resolvedOutputs,
+      stats: {}
+    };
+  }
+
+  const folderNames = Array.isArray(options?.folders)
+    ? [...new Set(options.folders.map(f => normalizeFolderName(f)).filter(Boolean))]
+    : listScriptFolders(resolvedScripts).categories;
+
+  const existingOutputDirs = new Set();
+  try {
+    const outEntries = await fs.promises.readdir(resolvedOutputs, { withFileTypes: true });
+    for (const entry of outEntries) {
+      if (entry.isDirectory()) existingOutputDirs.add(normFsKey(entry.name));
+    }
+  } catch {}
+
+  const outputDirCache = new Map();
+  const stats = {};
+  let processed = 0;
+
+  for (const folderName of folderNames) {
+    const collected = collectDirectJsonFilesInFolder(resolvedScripts, folderName);
+    if (!collected.valid) continue;
+
+    let incompleteEpisodes = 0;
+    let totalValidEpisodes = 0;
+    let missingScenes = 0;
+    let totalScenes = 0;
+
+    for (const file of collected.files) {
+      processed++;
+      if (processed % 16 === 0) {
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      const sceneFiles = await getCachedSceneOutputFilenames(file);
+      if (!sceneFiles) continue;
+
+      totalValidEpisodes++;
+      totalScenes += sceneFiles.length;
+
+      const outDir = scriptOutputDir(resolvedOutputs, file);
+      const outKey = normFsKey(path.basename(outDir));
+      if (!existingOutputDirs.has(outKey)) {
+        incompleteEpisodes++;
+        missingScenes += sceneFiles.length;
+        continue;
+      }
+
+      const mp4Set = await getExistingValidMp4Set(outDir, outputDirCache);
+      let fileMissing = 0;
+      for (const expectedName of sceneFiles) {
+        if (!mp4Set.has(expectedName)) fileMissing++;
+      }
+      if (fileMissing > 0) {
+        incompleteEpisodes++;
+        missingScenes += fileMissing;
+      }
+    }
+
+    stats[folderName] = {
+      incompleteEpisodes,
+      totalValidEpisodes,
+      missingScenes,
+      totalScenes
+    };
+  }
+
+  return {
+    scriptsDir: resolvedScripts,
+    outputsDir: resolvedOutputs,
+    stats
+  };
+}
+
 module.exports = {
   DEFAULT_SCRIPTS_DIR,
   DEFAULT_OUTPUTS_DIR,
@@ -524,6 +681,7 @@ module.exports = {
   buildExtendShotsPrompt,
   softenGeminiVideoPrompt,
   listScriptFolders,
+  summarizeScriptFolders,
   parseScriptFile,
   scanScriptsDirectory
 };

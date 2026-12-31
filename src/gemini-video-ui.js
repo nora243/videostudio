@@ -286,6 +286,9 @@
   let syncingDesktopAccounts = false;
   let catalog = { scriptsDir: '', outputsDir: '', scripts: [], categories: [], folders: [], warnings: [] };
   let availableFolders = [];
+  let folderStats = {};
+  let folderStatsSeq = 0;
+  let loadingFolderStats = false;
   let foldersLoaded = false;
   const selectedFolders = new Set();
   const manualScripts = new Map();
@@ -448,13 +451,91 @@
     if (rescanBtn) rescanBtn.disabled = disabled;
   }
 
+  function syncFolderStatsFromScannedScripts(scripts, scannedFolders) {
+    const folderSet = new Set((scannedFolders || []).filter(Boolean));
+    if (!folderSet.size) return;
+    const next = { ...folderStats };
+    for (const name of folderSet) {
+      next[name] = { incompleteEpisodes: 0, totalValidEpisodes: 0, missingScenes: 0, totalScenes: 0 };
+    }
+    for (const s of scripts || []) {
+      const cat = s.category;
+      if (!folderSet.has(cat)) continue;
+      const bucket = next[cat];
+      const total = Number(s.totalScenes) || 0;
+      const existing = Number(s.existingCount) || 0;
+      const missing = Math.max(0, total - existing);
+      bucket.totalValidEpisodes++;
+      bucket.totalScenes += total;
+      if (missing > 0) {
+        bucket.incompleteEpisodes++;
+        bucket.missingScenes += missing;
+      }
+    }
+    folderStats = next;
+  }
+
+  async function loadFolderStats(folderNames) {
+    const seq = ++folderStatsSeq;
+    const names = Array.isArray(folderNames) ? folderNames : [];
+    if (!names.length) {
+      folderStats = {};
+      loadingFolderStats = false;
+      renderFolders();
+      return;
+    }
+    loadingFolderStats = true;
+    renderFolders();
+    try {
+      const res = await api(window.studio.gvFolderStats({
+        scriptsDir: state.config?.scriptsDir,
+        outputsDir: state.config?.outputsDir,
+        folders: names
+      }));
+      if (seq !== folderStatsSeq) return;
+      folderStats = res?.stats && typeof res.stats === 'object' ? { ...res.stats } : {};
+    } catch {
+      // Non-fatal: keep existing counts/file totals visible
+    } finally {
+      if (seq === folderStatsSeq) {
+        loadingFolderStats = false;
+        renderFolders();
+      }
+    }
+  }
+
   function renderFolders() {
     const summary = $('gv-folder-summary');
     const clearBtn = $('gv-folders-clear-btn');
     const host = $('gv-folder-list');
     if (!host) return;
-    if (summary) summary.textContent = `Thư mục: ${selectedFolders.size}/${availableFolders.length} đã chọn`;
+    if (summary) {
+      let summaryText = `Thư mục: ${selectedFolders.size}/${availableFolders.length} đã chọn`;
+      if (availableFolders.length > 0) {
+        let statsCount = 0;
+        let totalIncompleteEpisodes = 0;
+        for (const f of availableFolders) {
+          const st = folderStats[f.name];
+          if (st) {
+            statsCount++;
+            totalIncompleteEpisodes += Number(st.incompleteEpisodes) || 0;
+          }
+        }
+        if (loadingFolderStats && statsCount === 0) {
+          summaryText += ' · Đang kiểm tra…';
+        } else if (statsCount > 0) {
+          summaryText += totalIncompleteEpisodes > 0
+            ? ` · Thiếu ${totalIncompleteEpisodes} tập`
+            : statsCount === availableFolders.length
+              ? ' · Đủ tất cả'
+              : '';
+          if (loadingFolderStats) summaryText += ' (đang cập nhật…)';
+        }
+      }
+      summary.textContent = summaryText;
+    }
     if (clearBtn) clearBtn.hidden = selectedFolders.size === 0;
+    const prevScrollTop = host.scrollTop;
     host.replaceChildren();
     if (!availableFolders.length) {
       host.append(el('div', scanning ? 'Đang tải danh sách thư mục…' : 'Không tìm thấy thư mục chứa file JSON.', 'gv-empty'));
@@ -476,15 +557,30 @@
       cb.addEventListener('change', toggle);
       const nameEl = el('span', f.name, 'gv-folder-name');
       nameEl.title = f.name;
-      const badge = el('span', String(f.count), 'gv-count-badge');
+      const st = folderStats[f.name];
+      let badge;
+      if (st && st.totalValidEpisodes > 0) {
+        if (st.incompleteEpisodes > 0) {
+          badge = el('span', `Thiếu ${st.incompleteEpisodes}/${st.totalValidEpisodes}`, 'gv-count-badge is-missing');
+          badge.title = `Còn ${st.incompleteEpisodes}/${st.totalValidEpisodes} tập thiếu cảnh (${st.missingScenes} cảnh chưa tạo)`;
+        } else {
+          badge = el('span', `Đủ ${st.totalValidEpisodes}/${st.totalValidEpisodes}`, 'gv-count-badge is-done');
+          badge.title = `Đã đủ tất cả ${st.totalValidEpisodes}/${st.totalValidEpisodes} tập`;
+        }
+      } else {
+        badge = el('span', String(f.count), 'gv-count-badge');
+        badge.title = loadingFolderStats ? 'Đang kiểm tra số tập thiếu cảnh…' : `${f.count} file JSON`;
+      }
       row.append(cb, nameEl, badge);
       row.addEventListener('click', toggle);
       host.append(row);
     }
+    host.scrollTop = prevScrollTop;
   }
 
   function renderCatalog() {
     const list = $('gv-script-list');
+    const prevScrollTop = list.scrollTop;
     list.replaceChildren();
 
     const filtered = getFilteredScripts();
@@ -533,6 +629,7 @@
       warn.hidden = true;
       warn.textContent = '';
     }
+    list.scrollTop = prevScrollTop;
     updateEnqueueButtons();
   }
 
@@ -1070,6 +1167,7 @@
       }));
       if (seq !== scanSeq) return;
       availableFolders = scanned.folders || availableFolders;
+      syncFolderStatsFromScannedScripts(scanned.scripts || [], [...selectedFolders]);
       catalog = {
         ...scanned,
         scripts: mergeCatalogScripts(scanned.scripts || []),
@@ -1102,6 +1200,7 @@
       if (seq !== scanSeq) return;
       availableFolders = folderData.folders || [];
       foldersLoaded = true;
+      void loadFolderStats(availableFolders.map(f => f.name));
 
       const validFolderSet = new Set(availableFolders.map(f => f.name));
       let pruned = false;
@@ -1224,6 +1323,7 @@
     const next = await api(window.studio.gvConfig({ scriptsDir: pick.dir, selectedScriptFolders: [] }));
     state = next;
     selectedFolders.clear();
+    folderStats = {};
     renderState();
     await reloadCatalog({ silent: true });
     return null;
@@ -1234,6 +1334,7 @@
     if (pick.cancelled) return null;
     const next = await api(window.studio.gvConfig({ outputsDir: pick.dir }));
     state = next;
+    folderStats = {};
     renderState();
     await reloadCatalog({ silent: true });
     return null;

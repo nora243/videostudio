@@ -906,7 +906,7 @@ app.whenReady().then(() => {
     return {cancelled:false,file:choice.filePath};
   });
   const {GeminiVideoRunner}=require('./gemini-video-runner.cjs');
-  const {listScriptFolders,scanScriptsDirectory,parseScriptFile}=require('./gemini-script-parser.cjs');
+  const {listScriptFolders,summarizeScriptFolders,scanScriptsDirectory,parseScriptFile}=require('./gemini-script-parser.cjs');
   const {getGeminiDesktopStatus,openGeminiDesktop}=require('./gemini-desktop-uia.cjs');
   geminiVideoRunner=new GeminiVideoRunner({
     root,
@@ -924,6 +924,11 @@ app.whenReady().then(() => {
   handle('gv-desktop-account-switch',async data=>{await geminiVideoRunner.switchDesktopAccountNow(data?.email,{readUsage:data?.readUsage!==false});return gvSnapshot();});
   handle('gv-telegram-test',()=>geminiVideoRunner.testTelegramNotification());
   handle('gv-list-script-folders',data=>listScriptFolders(data?.scriptsDir||geminiVideoRunner.config.scriptsDir));
+  handle('gv-folder-stats',data=>summarizeScriptFolders(
+    data?.scriptsDir||geminiVideoRunner.config.scriptsDir,
+    data?.outputsDir||geminiVideoRunner.config.outputsDir,
+    {folders:Array.isArray(data?.folders)?data.folders:undefined}
+  ));
   handle('gv-scan-scripts',data=>scanScriptsDirectory(
     data?.scriptsDir||geminiVideoRunner.config.scriptsDir,
     data?.outputsDir||geminiVideoRunner.config.outputsDir,
