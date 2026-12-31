@@ -228,7 +228,85 @@ function parseDuration(value) {
   return Number.isFinite(num) && num > 0 ? num : null;
 }
 
-function parseScriptFile(scriptPath, outputsRoot = DEFAULT_OUTPUTS_DIR) {
+function normalizeFolderName(value) {
+  const clean = String(value ?? '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+  if (!clean || clean === '.' || clean === 'Gốc') return 'Gốc';
+  return clean;
+}
+
+function listScriptFolders(scriptsRoot = DEFAULT_SCRIPTS_DIR) {
+  const resolvedScripts = path.resolve(String(scriptsRoot || DEFAULT_SCRIPTS_DIR));
+  if (!fs.existsSync(resolvedScripts)) {
+    return {
+      scriptsDir: resolvedScripts,
+      folders: [],
+      categories: [],
+      warnings: [`Thư mục kịch bản không tồn tại: ${resolvedScripts}`]
+    };
+  }
+
+  const folders = [];
+  function walk(dir) {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    let jsonCount = 0;
+    const subdirs = [];
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+        subdirs.push(path.join(dir, entry.name));
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.json')) {
+        jsonCount++;
+      }
+    }
+    if (jsonCount > 0) {
+      const relDir = path.relative(resolvedScripts, dir).replace(/\\/g, '/');
+      const name = relDir && relDir !== '.' ? relDir : 'Gốc';
+      folders.push({ name, count: jsonCount });
+    }
+    for (const sub of subdirs) walk(sub);
+  }
+  walk(resolvedScripts);
+
+  folders.sort((a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true }));
+  return {
+    scriptsDir: resolvedScripts,
+    folders,
+    categories: folders.map(f => f.name),
+    warnings: []
+  };
+}
+
+function collectDirectJsonFilesInFolder(resolvedScripts, folderName) {
+  const folder = normalizeFolderName(folderName);
+  const targetDir = folder === 'Gốc' ? resolvedScripts : path.resolve(resolvedScripts, folder);
+  if (targetDir !== resolvedScripts && !targetDir.startsWith(resolvedScripts + path.sep)) {
+    return { valid: false, files: [] };
+  }
+  let entries;
+  try {
+    entries = fs.readdirSync(targetDir, { withFileTypes: true });
+  } catch {
+    return { valid: true, files: [] };
+  }
+  const files = [];
+  for (const entry of entries) {
+    if (entry.isFile() && entry.name.toLowerCase().endsWith('.json')) {
+      files.push(path.join(targetDir, entry.name));
+    }
+  }
+  return { valid: true, files };
+}
+
+function parseScriptFile(scriptPath, outputsRoot = DEFAULT_OUTPUTS_DIR, options = {}) {
+  const includePrompts = options?.includePrompts !== false;
   const fullPath = path.resolve(String(scriptPath || ''));
   if (!fullPath || !fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
     throw new Error(`Không tìm thấy file kịch bản: ${fullPath}`);
@@ -265,7 +343,7 @@ function parseScriptFile(scriptPath, outputsRoot = DEFAULT_OUTPUTS_DIR) {
     prevId = id;
     const rawExtend = detected.format === 'shots' && Boolean(entry?.extend_from_prev ?? entry?.extendFromPrev ?? false);
     const extendFromPrev = Boolean(idx > 0 && rawExtend);
-    const extendPrompt = extendFromPrev ? buildExtendShotsPrompt(raw, entry) : null;
+    const extendPrompt = includePrompts && extendFromPrev ? buildExtendShotsPrompt(raw, entry) : null;
 
     const outputFile = sceneOutputFile(outputDir, id);
     let exists = false;
@@ -285,7 +363,7 @@ function parseScriptFile(scriptPath, outputsRoot = DEFAULT_OUTPUTS_DIR) {
       index: idx,
       title: normalizeText(entry?.title || entry?.description_vi || `Phân cảnh ${id}`),
       duration: parseDuration(entry?.duration ?? entry?.duration_seconds),
-      prompt: buildGeminiVideoPrompt(raw, entry, detected.format),
+      prompt: includePrompts ? buildGeminiVideoPrompt(raw, entry, detected.format) : '',
       extendFromPrev,
       prevSceneId,
       extendPrompt,
@@ -335,20 +413,62 @@ function collectJsonFiles(rootDir) {
   return results;
 }
 
-function scanScriptsDirectory(scriptsRoot = DEFAULT_SCRIPTS_DIR, outputsRoot = DEFAULT_OUTPUTS_DIR) {
+function extractEpisodeOrder(script) {
+  const sources = [String(script?.title || ''), String(script?.fileName || '')];
+  for (const src of sources) {
+    const m = src.match(/(?:tập|tap|ep(?:isode)?)\s*[#._-]?\s*(\d+)/i);
+    if (m) return Number(m[1]);
+  }
+  const fileMatch = String(script?.fileName || '').match(/(?:^|[_\-\s])(\d+)(?=[_\-\s.]|$)/);
+  return fileMatch ? Number(fileMatch[1]) : null;
+}
+
+function scanScriptsDirectory(scriptsRoot = DEFAULT_SCRIPTS_DIR, outputsRoot = DEFAULT_OUTPUTS_DIR, options = {}) {
   const resolvedScripts = path.resolve(String(scriptsRoot || DEFAULT_SCRIPTS_DIR));
   const resolvedOutputs = path.resolve(String(outputsRoot || DEFAULT_OUTPUTS_DIR));
+  const includePrompts = options?.includePrompts !== false;
+  const folderScoped = Array.isArray(options?.folders);
+
   if (!fs.existsSync(resolvedScripts)) {
     return {
       scriptsDir: resolvedScripts,
       outputsDir: resolvedOutputs,
       scripts: [],
       categories: [],
+      folders: [],
+      selectedFolders: folderScoped ? [] : undefined,
       warnings: [`Thư mục kịch bản không tồn tại: ${resolvedScripts}`]
     };
   }
 
-  const files = collectJsonFiles(resolvedScripts);
+  const folderInfo = listScriptFolders(resolvedScripts);
+  let selectedFolders;
+  let files = [];
+
+  if (folderScoped) {
+    selectedFolders = [...new Set(options.folders.map(f => normalizeFolderName(f)).filter(Boolean))];
+    if (selectedFolders.length === 0) {
+      return {
+        scriptsDir: resolvedScripts,
+        outputsDir: resolvedOutputs,
+        scripts: [],
+        categories: folderInfo.categories,
+        folders: folderInfo.folders,
+        selectedFolders: [],
+        warnings: []
+      };
+    }
+    const fileSet = new Set();
+    for (const folderName of selectedFolders) {
+      const collected = collectDirectJsonFilesInFolder(resolvedScripts, folderName);
+      if (!collected.valid) continue;
+      for (const f of collected.files) fileSet.add(f);
+    }
+    files = [...fileSet];
+  } else {
+    files = collectJsonFiles(resolvedScripts);
+  }
+
   const scripts = [];
   const warnings = [];
   const categorySet = new Set();
@@ -358,7 +478,7 @@ function scanScriptsDirectory(scriptsRoot = DEFAULT_SCRIPTS_DIR, outputsRoot = D
     const relDir = path.dirname(rel).replace(/\\/g, '/');
     const category = relDir && relDir !== '.' ? relDir : 'Gốc';
     try {
-      const parsed = parseScriptFile(file, resolvedOutputs);
+      const parsed = parseScriptFile(file, resolvedOutputs, { includePrompts });
       categorySet.add(category);
       scripts.push({
         ...parsed,
@@ -370,16 +490,6 @@ function scanScriptsDirectory(scriptsRoot = DEFAULT_SCRIPTS_DIR, outputsRoot = D
     }
   }
 
-function extractEpisodeOrder(script) {
-  const sources = [String(script?.title || ''), String(script?.fileName || '')];
-  for (const src of sources) {
-    const m = src.match(/(?:tập|tap|ep(?:isode)?)\s*[#._-]?\s*(\d+)/i);
-    if (m) return Number(m[1]);
-  }
-  const fileMatch = String(script?.fileName || '').match(/(?:^|[_\-\s])(\d+)(?=[_\-\s.]|$)/);
-  return fileMatch ? Number(fileMatch[1]) : null;
-}
-
   scripts.sort((a, b) => {
     const catCmp = a.category.localeCompare(b.category, 'vi', { numeric: true });
     if (catCmp !== 0) return catCmp;
@@ -388,15 +498,20 @@ function extractEpisodeOrder(script) {
     if (epA !== null && epB !== null && epA !== epB) return epB - epA;
     return b.fileName.localeCompare(a.fileName, 'vi', { numeric: true });
   });
-  const categories = [...categorySet].sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
+  const categories = folderScoped
+    ? folderInfo.categories
+    : [...categorySet].sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
 
-  return {
+  const result = {
     scriptsDir: resolvedScripts,
     outputsDir: resolvedOutputs,
     scripts,
     categories,
+    folders: folderInfo.folders,
     warnings
   };
+  if (folderScoped) result.selectedFolders = selectedFolders;
+  return result;
 }
 
 module.exports = {
@@ -408,6 +523,7 @@ module.exports = {
   buildGeminiVideoPrompt,
   buildExtendShotsPrompt,
   softenGeminiVideoPrompt,
+  listScriptFolders,
   parseScriptFile,
   scanScriptsDirectory
 };

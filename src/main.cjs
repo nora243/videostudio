@@ -906,7 +906,7 @@ app.whenReady().then(() => {
     return {cancelled:false,file:choice.filePath};
   });
   const {GeminiVideoRunner}=require('./gemini-video-runner.cjs');
-  const {scanScriptsDirectory,parseScriptFile}=require('./gemini-script-parser.cjs');
+  const {listScriptFolders,scanScriptsDirectory,parseScriptFile}=require('./gemini-script-parser.cjs');
   const {getGeminiDesktopStatus,openGeminiDesktop}=require('./gemini-desktop-uia.cjs');
   geminiVideoRunner=new GeminiVideoRunner({
     root,
@@ -923,8 +923,20 @@ app.whenReady().then(() => {
   handle('gv-desktop-account-toggle',data=>{geminiVideoRunner.updateDesktopAccount(data?.email,{enabled:data?.enabled});return gvSnapshot();});
   handle('gv-desktop-account-switch',async data=>{await geminiVideoRunner.switchDesktopAccountNow(data?.email,{readUsage:data?.readUsage!==false});return gvSnapshot();});
   handle('gv-telegram-test',()=>geminiVideoRunner.testTelegramNotification());
-  handle('gv-scan-scripts',data=>scanScriptsDirectory(data?.scriptsDir||geminiVideoRunner.config.scriptsDir,data?.outputsDir||geminiVideoRunner.config.outputsDir));
-  handle('gv-load-script',data=>parseScriptFile(data?.scriptPath,data?.outputsDir||geminiVideoRunner.config.outputsDir));
+  handle('gv-list-script-folders',data=>listScriptFolders(data?.scriptsDir||geminiVideoRunner.config.scriptsDir));
+  handle('gv-scan-scripts',data=>scanScriptsDirectory(
+    data?.scriptsDir||geminiVideoRunner.config.scriptsDir,
+    data?.outputsDir||geminiVideoRunner.config.outputsDir,
+    {
+      folders:Array.isArray(data?.folders)?data.folders:undefined,
+      includePrompts:data?.includePrompts===true
+    }
+  ));
+  handle('gv-load-script',data=>parseScriptFile(
+    data?.scriptPath,
+    data?.outputsDir||geminiVideoRunner.config.outputsDir,
+    {includePrompts:data?.includePrompts===true}
+  ));
   handle('gv-pick-dir',async data=>{
     const defaultPath=data?.defaultPath&&fs.existsSync(data.defaultPath)?data.defaultPath:undefined;
     const choice=await dialog.showOpenDialog({title:data?.title||'Chọn thư mục',defaultPath,properties:['openDirectory','createDirectory']});

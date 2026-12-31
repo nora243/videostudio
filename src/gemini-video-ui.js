@@ -174,17 +174,31 @@
         <div class="gv-card">
           <div class="gv-card-head">
             <h2>3. Chọn file kịch bản JSON</h2>
-            <button id="gv-pick-file-btn" class="secondary" type="button">+ File lẻ</button>
+            <div class="gv-btn-row">
+              <button id="gv-reload-scripts-btn" class="secondary" type="button" title="Tải lại danh sách thư mục và file kịch bản JSON">↻ Reload</button>
+              <button id="gv-pick-file-btn" class="secondary" type="button">+ File lẻ</button>
+            </div>
           </div>
-          <div class="gv-script-filters">
-            <input id="gv-script-search" type="search" placeholder="Tìm tên file hoặc tiêu đề…">
-            <select id="gv-script-category"><option value="">Tất cả thư mục</option></select>
+          <div class="gv-folder-picker">
+            <div class="gv-folder-head">
+              <small id="gv-folder-summary">Thư mục: 0/0 đã chọn</small>
+              <button id="gv-folders-clear-btn" class="secondary gv-mini-btn" type="button" hidden>Bỏ chọn</button>
+            </div>
+            <div id="gv-folder-list" class="gv-folder-list">
+              <div class="gv-empty">Đang tải danh sách thư mục…</div>
+            </div>
           </div>
-          <div id="gv-script-list" class="gv-script-list"><div class="gv-empty">Đang quét thư mục kịch bản…</div></div>
+          <input id="gv-script-search" class="gv-script-search" type="search" placeholder="Tìm tên file hoặc tiêu đề…">
+          <div class="gv-btn-row gv-script-quickbar">
+            <button id="gv-scripts-select-missing" class="secondary" type="button" title="Chọn nhanh tất cả file có phân cảnh đang trống chưa tạo">Chọn cảnh trống</button>
+            <button id="gv-scripts-select-all" class="secondary" type="button">Tất cả</button>
+            <button id="gv-scripts-clear-ticks" class="secondary" type="button">Bỏ tick</button>
+          </div>
+          <div id="gv-script-list" class="gv-script-list"><div class="gv-empty">Chưa chọn thư mục nào. Hãy tick 1 hoặc nhiều thư mục ở trên để tải file kịch bản JSON.</div></div>
           <p id="gv-script-warnings" class="gv-warning-note" hidden></p>
           <div class="gv-btn-row">
-            <button id="gv-enqueue-scripts-btn" type="button">+ Thêm file đã tick</button>
-            <button id="gv-scripts-clear-ticks" class="secondary" type="button">Bỏ tick</button>
+            <button id="gv-enqueue-missing-btn" type="button">+ Thêm cảnh trống</button>
+            <button id="gv-enqueue-scripts-btn" class="secondary" type="button">+ Thêm file đã tick</button>
           </div>
         </div>
 
@@ -270,7 +284,11 @@
   let desktopStatus = null;
   let checkingDesktop = false;
   let syncingDesktopAccounts = false;
-  let catalog = { scriptsDir: '', outputsDir: '', scripts: [], categories: [], warnings: [] };
+  let catalog = { scriptsDir: '', outputsDir: '', scripts: [], categories: [], folders: [], warnings: [] };
+  let availableFolders = [];
+  let foldersLoaded = false;
+  const selectedFolders = new Set();
+  const manualScripts = new Map();
   const tickedScripts = new Set();
   const tickedScenes = new Set();
   let activeScriptPath = null;
@@ -281,6 +299,7 @@
   let lastEventsText = '';
   let pollTimer = null;
   let scanning = false;
+  let scanSeq = 0;
 
   async function runAction(fn) {
     try {
@@ -356,31 +375,127 @@
     }
   }
 
-  function renderCatalog() {
-    const catSel = $('gv-script-category');
-    const prevCat = catSel.value;
-    catSel.replaceChildren(el('option', 'Tất cả thư mục'));
-    catSel.firstChild.value = '';
-    for (const c of catalog.categories || []) {
-      const opt = el('option', c);
-      opt.value = c;
-      catSel.append(opt);
+  function syncSelectedFoldersFromConfig() {
+    selectedFolders.clear();
+    const saved = Array.isArray(state.config?.selectedScriptFolders) ? state.config.selectedScriptFolders : [];
+    for (const name of saved) {
+      const clean = String(name || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      if (clean) selectedFolders.add(clean);
     }
-    if ((catalog.categories || []).includes(prevCat)) catSel.value = prevCat;
+  }
 
-    const query = ($('gv-script-search').value || '').trim().toLowerCase();
-    const catFilter = catSel.value;
-    const list = $('gv-script-list');
-    list.replaceChildren();
+  async function persistSelectedFolders() {
+    const list = [...selectedFolders];
+    state.config = { ...(state.config || {}), selectedScriptFolders: list };
+    try {
+      await api(window.studio.gvConfig({ selectedScriptFolders: list }));
+    } catch {
+      // Non-fatal UI persistence failure
+    }
+  }
 
-    const filtered = (catalog.scripts || []).filter(s => {
-      if (catFilter && s.category !== catFilter) return false;
+  function mergeCatalogScripts(folderScripts) {
+    const list = Array.isArray(folderScripts) ? folderScripts : [];
+    const seen = new Set(list.map(s => s.filePath));
+    const extras = [];
+    for (const item of manualScripts.values()) {
+      if (!seen.has(item.filePath)) extras.push(item);
+    }
+    return [...extras, ...list];
+  }
+
+  function pruneSelections() {
+    const validPaths = new Set((catalog.scripts || []).map(s => s.filePath));
+    for (const p of [...tickedScripts]) {
+      if (!validPaths.has(p)) tickedScripts.delete(p);
+    }
+    if (activeScriptPath && !validPaths.has(activeScriptPath)) {
+      activeScriptPath = null;
+      tickedScenes.clear();
+      return;
+    }
+    const active = activeScript();
+    if (active) {
+      const validScenes = new Set((active.scenes || []).map(sc => sc.id));
+      for (const sid of [...tickedScenes]) {
+        if (!validScenes.has(sid)) tickedScenes.delete(sid);
+      }
+    }
+  }
+
+  function getFilteredScripts() {
+    const query = ($('gv-script-search')?.value || '').trim().toLowerCase();
+    return (catalog.scripts || []).filter(s => {
       if (!query) return true;
       return `${s.fileName} ${s.title} ${s.category}`.toLowerCase().includes(query);
     });
+  }
+
+  function collectMissingSceneRefs(scripts) {
+    const refs = [];
+    for (const s of scripts || []) {
+      for (const sc of s.scenes || []) {
+        if (!sc.exists) refs.push({ scriptPath: s.filePath, sceneId: sc.id });
+      }
+    }
+    return refs;
+  }
+
+  function setReloadButtonsDisabled(disabled) {
+    const reloadBtn = $('gv-reload-scripts-btn');
+    const rescanBtn = $('gv-rescan-btn');
+    if (reloadBtn) reloadBtn.disabled = disabled;
+    if (rescanBtn) rescanBtn.disabled = disabled;
+  }
+
+  function renderFolders() {
+    const summary = $('gv-folder-summary');
+    const clearBtn = $('gv-folders-clear-btn');
+    const host = $('gv-folder-list');
+    if (!host) return;
+    if (summary) summary.textContent = `Thư mục: ${selectedFolders.size}/${availableFolders.length} đã chọn`;
+    if (clearBtn) clearBtn.hidden = selectedFolders.size === 0;
+    host.replaceChildren();
+    if (!availableFolders.length) {
+      host.append(el('div', scanning ? 'Đang tải danh sách thư mục…' : 'Không tìm thấy thư mục chứa file JSON.', 'gv-empty'));
+      return;
+    }
+    for (const f of availableFolders) {
+      const isSelected = selectedFolders.has(f.name);
+      const row = el('div', null, 'gv-folder-item' + (isSelected ? ' is-selected' : ''));
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = isSelected;
+      cb.addEventListener('click', e => e.stopPropagation());
+      const toggle = () => {
+        if (selectedFolders.has(f.name)) selectedFolders.delete(f.name);
+        else selectedFolders.add(f.name);
+        void persistSelectedFolders();
+        void loadSelectedFoldersOnly();
+      };
+      cb.addEventListener('change', toggle);
+      const nameEl = el('span', f.name, 'gv-folder-name');
+      nameEl.title = f.name;
+      const badge = el('span', String(f.count), 'gv-count-badge');
+      row.append(cb, nameEl, badge);
+      row.addEventListener('click', toggle);
+      host.append(row);
+    }
+  }
+
+  function renderCatalog() {
+    const list = $('gv-script-list');
+    list.replaceChildren();
+
+    const filtered = getFilteredScripts();
 
     if (!filtered.length) {
-      list.append(el('div', scanning ? 'Đang quét…' : 'Không tìm thấy file kịch bản JSON phù hợp.', 'gv-empty'));
+      const msg = scanning
+        ? 'Đang tải kịch bản trong thư mục đã chọn…'
+        : selectedFolders.size === 0 && manualScripts.size === 0
+          ? 'Chưa chọn thư mục nào. Hãy tick 1 hoặc nhiều thư mục ở trên để tải file kịch bản JSON.'
+          : 'Không tìm thấy file kịch bản JSON phù hợp.';
+      list.append(el('div', msg, 'gv-empty'));
     } else {
       for (const s of filtered) {
         const item = el('div', null, 'gv-script-item' + (s.filePath === activeScriptPath ? ' is-active' : ''));
@@ -453,9 +568,36 @@
   }
 
   function updateEnqueueButtons() {
-    $('gv-enqueue-scripts-btn').textContent = tickedScripts.size
+    const filtered = getFilteredScripts();
+    const filteredMissingRefs = collectMissingSceneRefs(filtered);
+    const selectMissingBtn = $('gv-scripts-select-missing');
+    if (selectMissingBtn) {
+      selectMissingBtn.textContent = filteredMissingRefs.length
+        ? `Chọn cảnh trống (${filteredMissingRefs.length})`
+        : 'Chọn cảnh trống';
+      selectMissingBtn.disabled = filteredMissingRefs.length === 0;
+    }
+    const selectAllBtn = $('gv-scripts-select-all');
+    if (selectAllBtn) selectAllBtn.disabled = filtered.length === 0;
+
+    const missingTargetScripts = tickedScripts.size > 0
+      ? (catalog.scripts || []).filter(s => tickedScripts.has(s.filePath))
+      : filtered;
+    const targetMissingRefs = collectMissingSceneRefs(missingTargetScripts);
+    const enqueueMissingBtn = $('gv-enqueue-missing-btn');
+    if (enqueueMissingBtn) {
+      enqueueMissingBtn.textContent = targetMissingRefs.length
+        ? `+ Thêm ${targetMissingRefs.length} cảnh trống`
+        : '+ Thêm cảnh trống';
+      enqueueMissingBtn.disabled = targetMissingRefs.length === 0;
+    }
+
+    const enqueueScriptsBtn = $('gv-enqueue-scripts-btn');
+    enqueueScriptsBtn.textContent = tickedScripts.size
       ? `+ Thêm ${tickedScripts.size} file đã tick`
       : '+ Thêm file đã tick';
+    enqueueScriptsBtn.disabled = tickedScripts.size === 0;
+
     $('gv-enqueue-scenes-btn').textContent = tickedScenes.size
       ? `+ Thêm ${tickedScenes.size} phân cảnh đã chọn`
       : '+ Thêm phân cảnh đã chọn';
@@ -900,22 +1042,138 @@
     renderDetail();
   }
 
-  async function scanScripts() {
-    if (scanning) return;
-    scanning = true;
-    renderCatalog();
-    try {
-      catalog = await api(window.studio.gvScanScripts({
-        scriptsDir: state.config?.scriptsDir,
-        outputsDir: state.config?.outputsDir
-      }));
-    } catch (err) {
-      notify(err.message);
-    } finally {
+  async function loadSelectedFoldersOnly() {
+    const seq = ++scanSeq;
+    if (selectedFolders.size === 0) {
+      catalog = {
+        ...catalog,
+        scripts: mergeCatalogScripts([]),
+        warnings: []
+      };
+      pruneSelections();
       scanning = false;
+      setReloadButtonsDisabled(false);
+      renderFolders();
       renderCatalog();
       renderScenes();
+      return;
     }
+    scanning = true;
+    setReloadButtonsDisabled(true);
+    renderFolders();
+    renderCatalog();
+    try {
+      const scanned = await api(window.studio.gvScanScripts({
+        scriptsDir: state.config?.scriptsDir,
+        outputsDir: state.config?.outputsDir,
+        folders: [...selectedFolders]
+      }));
+      if (seq !== scanSeq) return;
+      availableFolders = scanned.folders || availableFolders;
+      catalog = {
+        ...scanned,
+        scripts: mergeCatalogScripts(scanned.scripts || []),
+        folders: availableFolders
+      };
+      pruneSelections();
+    } catch (err) {
+      if (seq === scanSeq) notify(err.message);
+    } finally {
+      if (seq === scanSeq) {
+        scanning = false;
+        setReloadButtonsDisabled(false);
+        renderFolders();
+        renderCatalog();
+        renderScenes();
+      }
+    }
+  }
+
+  async function reloadCatalog({ silent = false } = {}) {
+    const seq = ++scanSeq;
+    scanning = true;
+    setReloadButtonsDisabled(true);
+    renderFolders();
+    renderCatalog();
+    try {
+      const folderData = await api(window.studio.gvListScriptFolders({
+        scriptsDir: state.config?.scriptsDir
+      }));
+      if (seq !== scanSeq) return;
+      availableFolders = folderData.folders || [];
+      foldersLoaded = true;
+
+      const validFolderSet = new Set(availableFolders.map(f => f.name));
+      let pruned = false;
+      for (const name of [...selectedFolders]) {
+        if (!validFolderSet.has(name)) {
+          selectedFolders.delete(name);
+          pruned = true;
+        }
+      }
+      if (pruned) void persistSelectedFolders();
+
+      if (manualScripts.size > 0) {
+        for (const [filePath] of [...manualScripts.entries()]) {
+          try {
+            const parsed = await api(window.studio.gvLoadScript({
+              scriptPath: filePath,
+              outputsDir: state.config?.outputsDir
+            }));
+            manualScripts.set(parsed.filePath, { ...parsed, category: 'Tệp lẻ', relativePath: parsed.fileName });
+          } catch {
+            manualScripts.delete(filePath);
+          }
+          if (seq !== scanSeq) return;
+        }
+      }
+
+      if (selectedFolders.size === 0) {
+        catalog = {
+          scriptsDir: folderData.scriptsDir || state.config?.scriptsDir || '',
+          outputsDir: state.config?.outputsDir || '',
+          scripts: mergeCatalogScripts([]),
+          categories: folderData.categories || [],
+          folders: availableFolders,
+          warnings: folderData.warnings || []
+        };
+      } else {
+        const scanned = await api(window.studio.gvScanScripts({
+          scriptsDir: state.config?.scriptsDir,
+          outputsDir: state.config?.outputsDir,
+          folders: [...selectedFolders]
+        }));
+        if (seq !== scanSeq) return;
+        availableFolders = scanned.folders || availableFolders;
+        catalog = {
+          ...scanned,
+          scripts: mergeCatalogScripts(scanned.scripts || []),
+          folders: availableFolders
+        };
+      }
+      pruneSelections();
+      if (!silent) {
+        notify(
+          selectedFolders.size === 0
+            ? `Đã tải lại ${availableFolders.length} thư mục (chưa chọn thư mục nào để nạp file JSON).`
+            : `Đã tải lại ${catalog.scripts.length} file kịch bản từ ${selectedFolders.size} thư mục.`
+        );
+      }
+    } catch (err) {
+      if (seq === scanSeq) notify(err.message);
+    } finally {
+      if (seq === scanSeq) {
+        scanning = false;
+        setReloadButtonsDisabled(false);
+        renderFolders();
+        renderCatalog();
+        renderScenes();
+      }
+    }
+  }
+
+  async function scanScripts() {
+    await reloadCatalog({ silent: false });
   }
 
   async function refresh() {
@@ -945,7 +1203,10 @@
     $('app-route').textContent = 'WORKSPACE / GEMINI VIDEO';
     await refresh();
     if (state.config?.executionMode === 'desktop') void refreshDesktopStatus();
-    if (!catalog.scripts.length) await scanScripts();
+    if (!foldersLoaded || catalog.scriptsDir !== (state.config?.scriptsDir || '')) {
+      syncSelectedFoldersFromConfig();
+      await reloadCatalog({ silent: true });
+    }
     schedulePoll();
   }
 
@@ -960,10 +1221,11 @@
   $('gv-pick-scripts-dir').addEventListener('click', () => runAction(async () => {
     const pick = await api(window.studio.gvPickDir({ title: 'Chọn thư mục chứa kịch bản JSON', defaultPath: state.config?.scriptsDir }));
     if (pick.cancelled) return null;
-    const next = await api(window.studio.gvConfig({ scriptsDir: pick.dir }));
+    const next = await api(window.studio.gvConfig({ scriptsDir: pick.dir, selectedScriptFolders: [] }));
     state = next;
+    selectedFolders.clear();
     renderState();
-    await scanScripts();
+    await reloadCatalog({ silent: true });
     return null;
   }));
 
@@ -973,25 +1235,32 @@
     const next = await api(window.studio.gvConfig({ outputsDir: pick.dir }));
     state = next;
     renderState();
-    await scanScripts();
+    await reloadCatalog({ silent: true });
     return null;
   }));
 
-  $('gv-rescan-btn').addEventListener('click', scanScripts);
+  $('gv-rescan-btn').addEventListener('click', () => reloadCatalog({ silent: false }));
+  $('gv-reload-scripts-btn').addEventListener('click', () => reloadCatalog({ silent: false }));
+  $('gv-folders-clear-btn').addEventListener('click', () => {
+    selectedFolders.clear();
+    void persistSelectedFolders();
+    void loadSelectedFoldersOnly();
+  });
 
   $('gv-pick-file-btn').addEventListener('click', () => runAction(async () => {
     const pick = await api(window.studio.gvPickScript());
     if (pick.cancelled || !pick.files?.length) return null;
     for (const filePath of pick.files) {
       const parsed = await api(window.studio.gvLoadScript({ scriptPath: filePath, outputsDir: state.config?.outputsDir }));
-      const idx = catalog.scripts.findIndex(s => s.filePath === parsed.filePath);
       const item = { ...parsed, category: 'Tệp lẻ', relativePath: parsed.fileName };
-      if (idx >= 0) catalog.scripts[idx] = item;
-      else catalog.scripts.unshift(item);
-      if (!catalog.categories.includes('Tệp lẻ')) catalog.categories.unshift('Tệp lẻ');
+      manualScripts.set(parsed.filePath, item);
       activeScriptPath = parsed.filePath;
       tickedScripts.add(parsed.filePath);
     }
+    catalog = {
+      ...catalog,
+      scripts: mergeCatalogScripts((catalog.scripts || []).filter(s => s.category !== 'Tệp lẻ'))
+    };
     renderCatalog();
     renderScenes();
     notify(`Đã nạp ${pick.files.length} file kịch bản.`);
@@ -1076,7 +1345,33 @@
   $('gv-profiles-none').addEventListener('click', () => runAction(() => api(window.studio.gvConfig({ selectedProfileIds: [] }))));
 
   $('gv-script-search').addEventListener('input', renderCatalog);
-  $('gv-script-category').addEventListener('change', renderCatalog);
+  $('gv-scripts-select-missing').addEventListener('click', () => {
+    const incomplete = getFilteredScripts().filter(s => (s.scenes || []).some(sc => !sc.exists));
+    tickedScripts.clear();
+    let missingCount = 0;
+    for (const s of incomplete) {
+      tickedScripts.add(s.filePath);
+      missingCount += (s.scenes || []).filter(sc => !sc.exists).length;
+    }
+    const active = activeScript();
+    if (active && incomplete.some(s => s.filePath === active.filePath)) {
+      tickedScenes.clear();
+      for (const sc of active.scenes || []) {
+        if (!sc.exists) tickedScenes.add(sc.id);
+      }
+    }
+    renderCatalog();
+    renderScenes();
+    notify(
+      incomplete.length
+        ? `Đã chọn ${incomplete.length} file có tổng ${missingCount} cảnh trống cần tạo.`
+        : 'Không có phân cảnh nào đang trống cần tạo.'
+    );
+  });
+  $('gv-scripts-select-all').addEventListener('click', () => {
+    for (const s of getFilteredScripts()) tickedScripts.add(s.filePath);
+    renderCatalog();
+  });
   $('gv-scripts-clear-ticks').addEventListener('click', () => {
     tickedScripts.clear();
     renderCatalog();
@@ -1099,6 +1394,17 @@
     tickedScenes.clear();
     renderScenes();
   });
+
+  $('gv-enqueue-missing-btn').addEventListener('click', () => runAction(async () => {
+    const targetScripts = tickedScripts.size > 0
+      ? (catalog.scripts || []).filter(s => tickedScripts.has(s.filePath))
+      : getFilteredScripts();
+    const refs = collectMissingSceneRefs(targetScripts);
+    if (!refs.length) throw new Error('Không có phân cảnh nào đang trống cần tạo.');
+    const res = await api(window.studio.gvEnqueue({ scenes: refs }));
+    notify(`Đã thêm ${res.added} cảnh trống vào hàng đợi${res.skippedDup ? ` (bỏ qua ${res.skippedDup} cảnh đã có trong hàng đợi)` : ''}.`);
+    return res;
+  }));
 
   $('gv-enqueue-scripts-btn').addEventListener('click', () => runAction(async () => {
     const paths = [...tickedScripts];

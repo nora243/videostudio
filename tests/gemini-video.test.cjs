@@ -6,6 +6,7 @@ const path = require('node:path');
 
 const {
   sanitizePathSegment,
+  listScriptFolders,
   parseScriptFile,
   scanScriptsDirectory
 } = require('../src/gemini-script-parser.cjs');
@@ -1445,4 +1446,92 @@ test('GeminiVideoRunner enforces max 1 consecutive extend, trims duplicates, fal
   assert.equal(runnerSkip.status, 'completed');
   // S01 skipped -> S02 falls back to standalone (false) -> S03 extends S02 (true) -> S04 capped (false)
   assert.deepEqual(skipCalls, [false, true, false]);
+});
+
+test('listScriptFolders and folder-scoped scanScriptsDirectory avoid parsing unselected folders', t => {
+  const dir = makeTempDir(t);
+  const scriptsDir = path.join(dir, 'kich-ban');
+  const outputsDir = path.join(dir, 'outputs');
+  fs.mkdirSync(path.join(scriptsDir, 'SUB_A'), { recursive: true });
+  fs.mkdirSync(path.join(scriptsDir, 'SUB_B'), { recursive: true });
+  fs.mkdirSync(path.join(scriptsDir, 'NESTED', 'CHILD'), { recursive: true });
+  fs.mkdirSync(path.join(scriptsDir, 'EMPTY_DIR'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'outside.json'), JSON.stringify({
+    project: { title: 'Outside' },
+    shots: [{ id: 'OUT_1', title: 'Out', prompt: { summary: 'No' } }]
+  }));
+
+  // Root valid + broken JSON files
+  fs.writeFileSync(path.join(scriptsDir, 'root_ep.json'), JSON.stringify({
+    project: { title: 'Root Ep' },
+    shots: [{ id: 'R01', title: 'R', prompt: { summary: 'Root' } }]
+  }));
+  fs.writeFileSync(path.join(scriptsDir, 'SUB_B', 'broken.json'), '{invalid json');
+
+  // SUB_A valid script with 1 existing and 1 missing scene
+  fs.writeFileSync(path.join(scriptsDir, 'SUB_A', 'a_01.json'), JSON.stringify({
+    project: { title: 'A Ep 1' },
+    shots: [
+      { id: 'A01', title: 'One', duration: 8, prompt: { summary: 'Prompt A1' } },
+      { id: 'A02', title: 'Two', duration: 8, extend_from_prev: true, prompt: { summary: 'Prompt A2' } }
+    ]
+  }));
+  makeFakeMp4(path.join(outputsDir, 'a_01', 'A01.mp4'));
+
+  // Nested child script
+  fs.writeFileSync(path.join(scriptsDir, 'NESTED', 'CHILD', 'c_01.json'), JSON.stringify({
+    project: { title: 'Child Ep 1' },
+    shots: [{ id: 'C01', title: 'One', prompt: { summary: 'Child prompt' } }]
+  }));
+
+  const listed = listScriptFolders(scriptsDir);
+  assert.deepEqual(listed.warnings, []);
+  assert.deepEqual(listed.folders, [
+    { name: 'Gốc', count: 1 },
+    { name: 'NESTED/CHILD', count: 1 },
+    { name: 'SUB_A', count: 1 },
+    { name: 'SUB_B', count: 1 }
+  ]);
+  assert.deepEqual(listed.categories, ['Gốc', 'NESTED/CHILD', 'SUB_A', 'SUB_B']);
+
+  // Empty selection parses zero JSON files (no warning from SUB_B/broken.json)
+  const emptyScan = scanScriptsDirectory(scriptsDir, outputsDir, { folders: [], includePrompts: false });
+  assert.equal(emptyScan.scripts.length, 0);
+  assert.deepEqual(emptyScan.selectedFolders, []);
+  assert.deepEqual(emptyScan.warnings, []);
+  assert.equal(emptyScan.folders.length, 4);
+
+  // Scoped scan loads ONLY selected folders, skips prompts, blocks traversal
+  const scoped = scanScriptsDirectory(scriptsDir, outputsDir, {
+    folders: ['SUB_A', 'NESTED\\CHILD', '../', '..'],
+    includePrompts: false
+  });
+  assert.deepEqual(
+    scoped.scripts.map(s => s.relativePath),
+    ['NESTED/CHILD/c_01.json', 'SUB_A/a_01.json']
+  );
+  assert.deepEqual(scoped.warnings, []);
+  const subA = scoped.scripts.find(s => s.fileName === 'a_01.json');
+  assert.equal(subA.existingCount, 1);
+  assert.equal(subA.totalScenes, 2);
+  assert.equal(subA.scenes[0].exists, true);
+  assert.equal(subA.scenes[1].exists, false);
+  assert.equal(subA.scenes[0].prompt, '');
+  assert.equal(subA.scenes[1].prompt, '');
+  assert.equal(subA.scenes[1].extendPrompt, null);
+});
+
+test('GeminiVideoRunner persists normalized selectedScriptFolders across reload', t => {
+  const dir = makeTempDir(t);
+  const root = path.join(dir, 'ws');
+  const runner = new GeminiVideoRunner({ root, getProfiles: () => [] });
+  assert.deepEqual(runner.config.selectedScriptFolders, []);
+
+  runner.updateConfig({
+    selectedScriptFolders: ['SUB_A', 'NESTED\\CHILD/', 'SUB_A', '  ', '']
+  });
+  assert.deepEqual(runner.config.selectedScriptFolders, ['SUB_A', 'NESTED/CHILD']);
+
+  const reopened = new GeminiVideoRunner({ root, getProfiles: () => [] });
+  assert.deepEqual(reopened.config.selectedScriptFolders, ['SUB_A', 'NESTED/CHILD']);
 });

@@ -146,6 +146,7 @@ class GeminiVideoRunner {
     this.config = {
       scriptsDir: defaultScriptsDir,
       outputsDir: defaultOutputsDir,
+      selectedScriptFolders: [],
       selectedProfileIds: null,
       executionMode: 'browser',
       desktopUseVideoTool: false,
@@ -289,6 +290,13 @@ class GeminiVideoRunner {
     }
     if (typeof patch.outputsDir === 'string' && patch.outputsDir.trim()) {
       this.config.outputsDir = path.resolve(patch.outputsDir.trim());
+    }
+    if (Array.isArray(patch.selectedScriptFolders)) {
+      this.config.selectedScriptFolders = [...new Set(
+        patch.selectedScriptFolders
+          .map(f => String(f || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''))
+          .filter(Boolean)
+      )];
     }
     if (Array.isArray(patch.selectedProfileIds)) {
       const validIds = new Set((this.getProfiles ? this.getProfiles() : []).map(p => p.id));
